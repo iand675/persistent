@@ -7,7 +7,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE RecordWildCards #-}
 {-# LANGUAGE ScopedTypeVariables #-}
-{-# LANGUAGE TupleSections #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE ViewPatterns #-}
 
@@ -139,7 +138,7 @@ withPostgresqlPool :: (MonadLoggerIO m, MonadUnliftIO m)
                    -- ^ Action to be executed that uses the
                    -- connection pool.
                    -> m a
-withPostgresqlPool ci = withPostgresqlPoolWithVersion getServerVersion ci
+withPostgresqlPool = withPostgresqlPoolWithVersion getServerVersion
 
 -- | Same as 'withPostgresPool', but takes a callback for obtaining
 -- the server version (to work around an Amazon Redshift bug).
@@ -159,7 +158,7 @@ withPostgresqlPoolWithVersion :: (MonadUnliftIO m, MonadLoggerIO m)
                               -> m a
 withPostgresqlPoolWithVersion getVerDouble ci = do
   let getVer = oldGetVersionToNew getVerDouble
-  withSqlPool $ open' (const $ return ()) getVer ci
+  withSqlPool $ open' (defaultPostgresConfHooks { pgConfHooksGetServerVersion = getVer }) ci
 
 -- | Same as 'withPostgresqlPool', but can be configured with 'PostgresConf' and 'PostgresConfHooks'.
 --
@@ -172,9 +171,7 @@ withPostgresqlPoolWithConf :: (MonadUnliftIO m, MonadLoggerIO m)
                            -- connection pool.
                            -> m a
 withPostgresqlPoolWithConf conf hooks = do
-  let getVer = pgConfHooksGetServerVersion hooks
-      modConn = pgConfHooksAfterCreate hooks
-  let logFuncToBackend = open' modConn getVer (pgConnStr conf)
+  let logFuncToBackend = open' hooks (pgConnStr conf)
   withSqlPoolWithConfig logFuncToBackend (postgresConfToConnectionPoolConfig conf)
 
 -- | Create a PostgreSQL connection pool.  Note that it's your
@@ -220,7 +217,11 @@ createPostgresqlPoolModifiedWithVersion
     -> m (Pool SqlBackend)
 createPostgresqlPoolModifiedWithVersion getVerDouble modConn ci = do
   let getVer = oldGetVersionToNew getVerDouble
-  createSqlPool $ open' modConn getVer ci
+      hooks = defaultPostgresConfHooks
+        { pgConfHooksAfterCreate = modConn
+        , pgConfHooksGetServerVersion = getVer
+        }
+  createSqlPool $ open' hooks ci
 
 -- | Same as 'createPostgresqlPool', but can be configured with 'PostgresConf' and 'PostgresConfHooks'.
 --
@@ -231,9 +232,7 @@ createPostgresqlPoolWithConf
     -> PostgresConfHooks -- ^ Record of callback functions
     -> m (Pool SqlBackend)
 createPostgresqlPoolWithConf conf hooks = do
-  let getVer = pgConfHooksGetServerVersion hooks
-      modConn = pgConfHooksAfterCreate hooks
-  createSqlPoolWithConfig (open' modConn getVer (pgConnStr conf)) (postgresConfToConnectionPoolConfig conf)
+  createSqlPoolWithConfig (open' hooks (pgConnStr conf)) (postgresConfToConnectionPoolConfig conf)
 
 postgresConfToConnectionPoolConfig :: PostgresConf -> ConnectionPoolConfig
 postgresConfToConnectionPoolConfig conf =
@@ -262,17 +261,18 @@ withPostgresqlConnWithVersion :: (MonadUnliftIO m, MonadLoggerIO m)
                               -> m a
 withPostgresqlConnWithVersion getVerDouble = do
   let getVer = oldGetVersionToNew getVerDouble
-  withSqlConn . open' (const $ return ()) getVer
+  withSqlConn . open' (defaultPostgresConfHooks { pgConfHooksGetServerVersion = getVer })
 
 open'
-    :: (PG.Connection -> IO ())
-    -> (PG.Connection -> IO (NonEmpty Word))
-    -> ConnectionString -> LogFunc -> IO SqlBackend
-open' modConn getVer cstr logFunc = do
+    :: PostgresConfHooks
+    -> ConnectionString
+    -> LogFunc
+    -> IO SqlBackend
+open' PostgresConfHooks{..} cstr logFunc = do
     conn <- PG.connectPostgreSQL cstr
-    modConn conn
-    ver <- getVer conn
-    smap <- newIORef $ Map.empty
+    pgConfHooksAfterCreate conn
+    ver <- pgConfHooksGetServerVersion conn
+    smap <- pgConfHooksCreateStatementCache
     return $ createBackend logFunc ver smap conn
 
 -- | Gets the PostgreSQL server version
@@ -308,10 +308,9 @@ getServerVersionNonEmpty conn = do
 -- so depending upon that we have to choose how the sql query is generated.
 -- upsertFunction :: Double -> Maybe (EntityDef -> Text -> Text)
 upsertFunction :: a -> NonEmpty Word -> Maybe a
-upsertFunction f version = if (version >= postgres9dot5)
+upsertFunction f version = if version >= postgres9dot5
                          then Just f
                          else Nothing
-  where
 
 postgres9dot5 :: NonEmpty Word
 postgres9dot5 = 9 NEL.:| [5]
@@ -323,7 +322,7 @@ minimumPostgresVersion :: NonEmpty Word
 minimumPostgresVersion = 9 NEL.:| [4]
 
 oldGetVersionToNew :: (PG.Connection -> IO (Maybe Double)) -> (PG.Connection -> IO (NonEmpty Word))
-oldGetVersionToNew oldFn = \conn -> do
+oldGetVersionToNew oldFn conn = do
   mDouble <- oldFn conn
   case mDouble of
     Nothing -> pure minimumPostgresVersion
@@ -341,14 +340,14 @@ openSimpleConn = openSimpleConnWithVersion getServerVersion
 -- @since 2.9.1
 openSimpleConnWithVersion :: (PG.Connection -> IO (Maybe Double)) -> LogFunc -> PG.Connection -> IO SqlBackend
 openSimpleConnWithVersion getVerDouble logFunc conn = do
-    smap <- newIORef $ Map.empty
+    smap <- makeSimpleStatementCache
     serverVersion <- oldGetVersionToNew getVerDouble conn
     return $ createBackend logFunc serverVersion smap conn
 
 -- | Create the backend given a logging function, server version, mutable statement cell,
 -- and connection.
 createBackend :: LogFunc -> NonEmpty Word
-              -> IORef (Map.Map Text Statement) -> PG.Connection -> SqlBackend
+              -> StatementCache -> PG.Connection -> SqlBackend
 createBackend logFunc serverVersion smap conn =
     maybe id setConnPutManySql (upsertFunction putManySql serverVersion) $
     maybe id setConnUpsertSql (upsertFunction upsertSql' serverVersion) $
@@ -433,7 +432,7 @@ upsertSql' ent uniqs updateVal =
     wher = T.intercalate " AND " $ map (singleClause . snd) $ NEL.toList uniqs
 
     singleClause :: FieldNameDB -> Text
-    singleClause field = escapeE (entityDB ent) <> "." <> (escapeF field) <> " =?"
+    singleClause field = escapeE (entityDB ent) <> "." <> escapeF field <> " =?"
 
 -- | SQL for inserting multiple rows at once and returning their primary keys.
 insertManySql' :: EntityDef -> [[PersistValue]] -> InsertSqlResult
@@ -619,7 +618,7 @@ instance PGFF.FromField PgInterval where
         nominalDiffTime :: P.Parser NominalDiffTime
         nominalDiffTime = do
           (s, h, m, ss) <- interval
-          let pico   = ss + 60 * (fromIntegral m) + 60 * 60 * (fromIntegral (abs h))
+          let pico   = ss + 60 * fromIntegral m + 60 * 60 * fromIntegral (abs h)
           return . fromRational . toRational $ if s then (-pico) else pico
 
 fromPersistValueError :: Text -- ^ Haskell type, should match Haskell name exactly, e.g. "Int64"
@@ -810,7 +809,7 @@ migrate' allDefs getter entity = fmap (fmap $ map showAlterDb) $ do
             -- for https://github.com/yesodweb/persistent/issues/152
 
     createText newcols fdefs_ udspair =
-        (addTable newcols entity) : uniques ++ references ++ foreignsAlt
+        addTable newcols entity : uniques ++ references ++ foreignsAlt
       where
         uniques = flip concatMap udspair $ \(uname, ucols) ->
                 [AlterTable name $ AddUniqueConstraint uname ucols]
@@ -1087,7 +1086,7 @@ getColumn getter tableName' [ PersistText columnName
 
     let cname = FieldNameDB columnName
 
-    ref <- lift $ fmap join $ traverse (getRef cname) refName_
+    ref <- lift $ join <$> traverse (getRef cname) refName_
 
     return Column
         { cName = cname
@@ -1550,9 +1549,9 @@ instance FromJSON PostgresConf where
         port     <- o .:? "port" .!= 5432
         user     <- o .: "user"
         password <- o .: "password"
-        poolSize <- o .:? "poolsize" .!= (connectionPoolConfigSize defaultPoolConfig)
-        poolStripes <- o .:? "stripes" .!= (connectionPoolConfigStripes defaultPoolConfig)
-        poolIdleTimeout <- o .:? "idleTimeout" .!= (floor $ connectionPoolConfigIdleTimeout defaultPoolConfig)
+        poolSize <- o .:? "poolsize" .!= connectionPoolConfigSize defaultPoolConfig
+        poolStripes <- o .:? "stripes" .!= connectionPoolConfigStripes defaultPoolConfig
+        poolIdleTimeout <- o .:? "idleTimeout" .!= floor (connectionPoolConfigIdleTimeout defaultPoolConfig)
         let ci = PG.ConnectInfo
                    { PG.connectHost     = host
                    , PG.connectPort     = port
@@ -1617,6 +1616,7 @@ data PostgresConfHooks = PostgresConfHooks
       -- The default implementation does nothing.
       --
       -- @since 2.11.0
+  , pgConfHooksCreateStatementCache :: IO StatementCache
   }
 
 -- | Default settings for 'PostgresConfHooks'. See the individual fields of 'PostgresConfHooks' for the default values.
@@ -1626,6 +1626,7 @@ defaultPostgresConfHooks :: PostgresConfHooks
 defaultPostgresConfHooks = PostgresConfHooks
   { pgConfHooksGetServerVersion = getServerVersionNonEmpty
   , pgConfHooksAfterCreate = const $ pure ()
+  , pgConfHooksCreateStatementCache = makeSimpleStatementCache
   }
 
 
@@ -1707,7 +1708,7 @@ mockMigrate allDefs _ entity = fmap (fmap $ map showAlterDb) $ do
 -- with the difference that an actual database is not needed.
 mockMigration :: Migration -> IO ()
 mockMigration mig = do
-    smap <- newIORef $ Map.empty
+    smap <- makeSimpleStatementCache
     let sqlbackend =
             mkSqlBackend MkSqlBackendArgs
                 { connPrepare = \_ -> do
