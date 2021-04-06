@@ -10,13 +10,8 @@ module Database.Persist.SqlBackend
 
     -- $utilities
 
-    -- ** SqlBackend Getters
     , getEscapedFieldName
     , getEscapedRawName
-    , getEscapeRawNameFunction
-    , getConnLimitOffset
-    , getConnUpsertSql
-    -- ** SqlBackend Setters
     , setConnMaxParams
     , setConnRepsertManySql
     , setConnInsertManySql
@@ -92,42 +87,8 @@ getEscapedRawName
     :: (BackendCompatible SqlBackend backend, MonadReader backend m)
     => Text -> m Text
 getEscapedRawName name = do
-    func <- getEscapeRawNameFunction
+    func <- asks (SqlBackend.connEscapeRawName . projectBackend)
     pure (func name)
-
--- | Return the function for escaping a raw name.
---
--- @since 2.13.0.0
-getEscapeRawNameFunction
-    :: (BackendCompatible SqlBackend backend, MonadReader backend m)
-    => m (Text -> Text)
-getEscapeRawNameFunction = do
-    asks (SqlBackend.connEscapeRawName . projectBackend)
-
--- | Decorate the given SQL query with the @(LIMIT, OFFSET)@ specified.
---
--- @since 2.13.0.0
-getConnLimitOffset
-    :: (BackendCompatible SqlBackend backend, MonadReader backend m)
-    => (Int, Int)
-    -- ^ The @(LIMIT, OFFSET)@ to put on the query.
-    -> Text
-    -- ^ The SQL query that the LIMIT/OFFSET clause will be attached to.
-    -> m Text
-getConnLimitOffset limitOffset sql = do
-    func <- asks (SqlBackend.connLimitOffset . projectBackend)
-    pure $ func limitOffset sql
-
--- | Retrieve the function for generating an upsert statement, if the backend
--- supports it.
---
--- @since 2.13.0.0
-getConnUpsertSql
-    :: (BackendCompatible SqlBackend backend, MonadReader backend m)
-    => m (Maybe (EntityDef -> NonEmpty (FieldNameHS, FieldNameDB) -> Text -> Text))
-getConnUpsertSql = do
-    asks (SqlBackend.connUpsertSql . projectBackend)
-
 
 -- | Set the maximum parameters that may be issued in a given SQL query. This
 -- should be used only if the database backend have this limitation.
