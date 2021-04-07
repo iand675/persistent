@@ -3,38 +3,37 @@
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 
 module PgInit
-    ( runConn
-    , runConn_
-    , runConnAssert
-    , runConnAssertUseConf
+  ( runConn
+  , runConn_
+  , runConnAssert
+  , runConnAssertUseConf
 
-    , MonadIO
-    , persistSettings
-    , MkPersistSettings (..)
-    , BackendKey(..)
-    , GenerateKey(..)
+  , MonadIO
+  , persistSettings
+  , MkPersistSettings (..)
+  , BackendKey(..)
+  , GenerateKey(..)
 
-     -- re-exports
-    , module Control.Monad.Trans.Reader
-    , module Control.Monad
-    , module Database.Persist.Sql
-    , module Database.Persist.SqlBackend
-    , module Database.Persist
-    , module Database.Persist.Sql.Raw.QQ
-    , module Init
-    , module Test.Hspec
-    , module Test.Hspec.Expectations.Lifted
-    , module Test.HUnit
-    , BS.ByteString
-    , Int32, Int64
-    , liftIO
-    , mkPersist, mkMigrate, share, sqlSettings, persistLowerCase, persistUpperCase
-    , SomeException
-    , Text
-    , TestFn(..)
-    , LoggingT
-    , ResourceT
-    ) where
+   -- re-exports
+  , module Control.Monad.Trans.Reader
+  , module Control.Monad
+  , module Database.Persist.Sql
+  , module Database.Persist.SqlBackend
+  , module Database.Persist
+  , module Database.Persist.Sql.Raw.QQ
+  , module Init
+  , module Test.Hspec
+  , module Test.HUnit
+  , BS.ByteString
+  , Int32, Int64
+  , liftIO
+  , mkPersist, mkMigrate, share, sqlSettings, persistLowerCase, persistUpperCase
+  , SomeException
+  , Text
+  , TestFn(..)
+  , LoggingT
+  , ResourceT
+  ) where
 
 import Init
        ( GenerateKey(..)
@@ -63,9 +62,6 @@ import Control.Monad.Trans.Reader
 import Data.Aeson (Value(..))
 import Database.Persist.Postgresql.JSON ()
 import Database.Persist.Sql.Raw.QQ
-import Database.Persist.SqlBackend
-import Database.Persist.Postgresql.JSON()
-import Database.Persist.TH
        ( MkPersistSettings(..)
        , mkMigrate
        , mkPersist
@@ -74,13 +70,14 @@ import Database.Persist.TH
        , share
        , sqlSettings
        )
+import Database.Persist.SqlBackend
+import Database.Persist.Postgresql.JSON()
 import Test.Hspec
        (Spec, afterAll_, before, beforeAll, describe, fdescribe, fit, it,
        before_, SpecWith, Arg, hspec)
 import Test.Hspec.Expectations.Lifted
 import Test.QuickCheck.Instances ()
 import UnliftIO
-import Database.Persist.SqlBackend
 
 -- testing
 import Test.HUnit (Assertion, assertBool, assertFailure, (@=?), (@?=))
