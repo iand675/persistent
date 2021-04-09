@@ -22,10 +22,6 @@ import qualified Data.HashMap.Strict as HM
 import Data.Int (Int64)
 import Data.Map (Map)
 import Data.Maybe ( isNothing )
-#if !MIN_VERSION_base(4,11,0)
--- This can be removed when GHC < 8.2.2 isn't supported anymore
-import Data.Semigroup ((<>))
-#endif
 import qualified Data.Scientific
 import Data.Text (Text, pack)
 import qualified Data.Text as T

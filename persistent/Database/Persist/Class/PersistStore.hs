@@ -207,7 +207,7 @@ class
     getMany ks = do
         vs <- mapM get ks
         let kvs   = zip ks vs
-        let kvs'  = (fmap Maybe.fromJust) `fmap` filter (\(_,v) -> Maybe.isJust v) kvs
+        let kvs'  = fmap Maybe.fromJust `fmap` filter (\(_,v) -> Maybe.isJust v) kvs
         return $ Map.fromList kvs'
 
 class

@@ -45,14 +45,6 @@ module Init (
   , Proxy(..)
   ) where
 
-#if !MIN_VERSION_monad_logger(0,3,30)
--- Needed for GHC versions 7.10.3. Can drop when we drop support for GHC
--- 7.10.3
-import Control.Monad.IO.Class
-import Control.Monad.Logger
-import qualified Control.Monad.Fail as MonadFail
-#endif
-
 -- needed for backwards compatibility
 import Control.Monad.Base
 import Control.Monad.Catch
@@ -228,24 +220,3 @@ changeBackend
     -> RunDb backend' m
 changeBackend f runDb =
     runDb . ReaderT . (. f) . runReaderT
-
-#if !MIN_VERSION_monad_logger(0,3,30)
--- Needed for GHC versions 7.10.3. Can drop when we drop support for GHC
--- 7.10.3
-instance MonadFail (LoggingT (ResourceT IO)) where
-    fail = liftIO . MonadFail.fail
-#endif
-
-#if MIN_VERSION_resourcet(1,2,0)
--- This instance is necessary because LTS-9 and below are on
--- MonadBaseControl, while LTS 11 and up are on UnliftIO. We can drop this
--- instance (and related CPP) when we drop support for LTS-9 (GHC 8.0).
-instance MonadBase b m => MonadBase b (ResourceT m) where
-    liftBase = lift . liftBase
-instance MonadBaseControl b m => MonadBaseControl b (ResourceT m) where
-     type StM (ResourceT m) a = StM m a
-     liftBaseWith f = ResourceT $ \reader' ->
-         liftBaseWith $ \runInBase ->
-             f $ runInBase . (\(ResourceT r) -> r reader')
-     restoreM = ResourceT . const . restoreM
-#endif
