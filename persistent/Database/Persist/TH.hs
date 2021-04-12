@@ -735,13 +735,13 @@ mkToPersistFields :: MkPersistSettings -> String -> EntityDef -> Q Dec
 mkToPersistFields mps constr ed@EntityDef { entitySum = isSum, entityFields = fields } = do
     clauses <-
         if isSum
-            then sequence $ zipWith goSum fields [1..]
+            then zipWithM goSum fields [1..]
             else fmap return go
     return $ FunD 'toPersistFields clauses
   where
     go :: Q Clause
     go = do
-        xs <- sequence $ replicate fieldCount $ newName "x"
+        xs <- replicateM fieldCount $ newName "x"
         let pat = ConP (mkName constr) $ map VarP xs
         sp <- [|SomePersistField|]
         let bod = ListE $ map (AppE sp . VarE) xs
@@ -916,7 +916,7 @@ mkKeyTypeDec mps entDef = do
     -- cf. https://github.com/yesodweb/persistent/issues/1104
     let alwaysStockStrategyTypeclasses = [''Show, ''Read]
         deriveClauses = map (\typeclass ->
-            if (not useNewtype || typeclass `elem` alwaysStockStrategyTypeclasses)
+            if not useNewtype || typeclass `elem` alwaysStockStrategyTypeclasses
                 then DerivClause (Just StockStrategy) [(ConT typeclass)]
                 else DerivClause (Just NewtypeStrategy) [(ConT typeclass)]
             ) i
@@ -961,9 +961,7 @@ mkKeyTypeDec mps entDef = do
         |]
 
     genericNewtypeInstances = do
-      requirePersistentExtensions
-
-      instances <- do
+        requirePersistentExtensions
         alwaysInstances <-
           -- See the "Always use StockStrategy" comment above, on why Show/Read use "stock" here
           [d|deriving stock instance Show (BackendKey $(pure backendT)) => Show (Key $(pure recordType))
@@ -981,13 +979,12 @@ mkKeyTypeDec mps entDef = do
 
         if customKeyType then return alwaysInstances
           else fmap (alwaysInstances `mappend`) backendKeyGenericI
-      return instances
 
     useNewtype = pkNewtype mps entDef
     customKeyType = not (defaultIdType entDef) || not useNewtype || isJust (entityPrimary entDef)
 
     supplement :: [Name] -> [Name]
-    supplement names = names <> (filter (`notElem` names) $ mpsDeriveInstances mps)
+    supplement names = names <> filter (`notElem` names) (mpsDeriveInstances mps)
 
 keyIdName :: EntityDef -> Name
 keyIdName = mkName . unpack . keyIdText
@@ -1118,7 +1115,7 @@ fromValues entDef funName conE fields = do
         UInfixE exp applyE (fpv `AppE` VarE name)
 
     mkPersistValue field =
-        let fieldName = (unFieldNameHS (fieldHaskell field))
+        let fieldName = unFieldNameHS (fieldHaskell field)
         in [|mapLeft (fieldError tableName fieldName) . fromPersistValue|]
 
 -- |  Render an error message based on the @tableName@ and @fieldName@ with
@@ -1167,8 +1164,8 @@ mkEntity entityMap mps entDef = do
     lensClauses <- mkLensClauses mps entDef
 
     lenses <- mkLenses mps entDef
-    let instanceConstraint = if not (mpsGeneric mps) then [] else
-          [mkClassP ''PersistStore [backendT]]
+    let instanceConstraint = if mpsGeneric mps then [mkClassP ''PersistStore [backendT]] else []
+          
 
     [keyFromRecordM'] <-
         case entityPrimary entDef of
@@ -1356,7 +1353,7 @@ mkLenses mps ent = fmap mconcat $ forM (entityFields ent) $ \field -> do
         tT = mkST backend2
         t1 `arrow` t2 = ArrowT `AppT` t1 `AppT` t2
         vars = PlainTV fT
-             : (if mpsGeneric mps then [PlainTV backend1{-, PlainTV backend2-}] else [])
+             : if mpsGeneric mps then [PlainTV backend1{-, PlainTV backend2-}] else []
     return
         [ SigD lensName $ ForallT vars [mkClassP ''Functor [VarT fT]] $
             (aT `arrow` (VarT fT `AppT` bT)) `arrow`
@@ -1395,7 +1392,7 @@ mkForeignKeysComposite mps entDef ForeignDef {..} =
     let fn = FunD fname [normalClause [VarP recordName] mkKeyE]
 
     let t2 = maybeTyp foreignNullable $ ConT ''Key `AppT` ConT (mkName reftableString)
-    let sig = SigD fname $ (ArrowT `AppT` (ConT tablename)) `AppT` t2
+    let sig = SigD fname $ (ArrowT `AppT` ConT tablename) `AppT` t2
     return [sig, fn]
 
     where
@@ -1761,7 +1758,7 @@ liftAndFixKeys entityMap EntityDef{..} =
 
 liftAndFixKey :: EntityMap -> FieldDef -> Q Exp
 liftAndFixKey entityMap (FieldDef a b c sqlTyp e f fieldRef fc mcomments fg) =
-    [|FieldDef a b c $(sqlTyp') e f (fieldRef') fc mcomments fg|]
+    [|FieldDef a b c $(sqlTyp') e f fieldRef' fc mcomments fg|]
   where
     (fieldRef', sqlTyp') =
         fromMaybe (fieldRef, lift sqlTyp) $
@@ -1833,7 +1830,7 @@ infixr 5 ++
 (++) = append
 
 mkJSON :: MkPersistSettings -> EntityDef -> Q [Dec]
-mkJSON _ def | ("json" `notElem` entityAttrs def) = return []
+mkJSON _ def | "json" `notElem` entityAttrs def = return []
 mkJSON mps def = do
     requireExtensions [[FlexibleInstances]]
     pureE <- [|pure|]
@@ -1894,7 +1891,7 @@ mkJSON mps def = do
             return $ toJSONI : fromJSONI : entityJSONIs
 
 mkClassP :: Name -> [Type] -> Pred
-mkClassP cla tys = foldl AppT (ConT cla) tys
+mkClassP cla = foldl AppT (ConT cla)
 
 mkEqualP :: Type -> Type -> Pred
 mkEqualP tleft tright = foldl AppT EqualityT [tleft, tright]
@@ -1907,37 +1904,6 @@ isStrict = Bang NoSourceUnpackedness SourceStrict
 
 instanceD :: Cxt -> Type -> [Dec] -> Dec
 instanceD = InstanceD Nothing
-
--- entityUpdates :: EntityDef -> [(EntityNameHS, FieldType, IsNullable, PersistUpdate)]
--- entityUpdates =
---     concatMap go . entityFields
---   where
---     go FieldDef {..} = map (\a -> (fieldHaskell, fieldType, nullable fieldAttrs, a)) [minBound..maxBound]
-
--- mkToUpdate :: String -> [(String, PersistUpdate)] -> Q Dec
--- mkToUpdate name pairs = do
---     pairs' <- mapM go pairs
---     return $ FunD (mkName name) $ degen pairs'
---   where
---     go (constr, pu) = do
---         pu' <- lift pu
---         return $ normalClause [RecP (mkName constr) []] pu'
-
-
--- mkToFieldName :: String -> [(String, String)] -> Dec
--- mkToFieldName func pairs =
---         FunD (mkName func) $ degen $ map go pairs
---   where
---     go (constr, name) =
---         normalClause [RecP (mkName constr) []] (LitE $ StringL name)
-
--- mkToValue :: String -> [String] -> Dec
--- mkToValue func = FunD (mkName func) . degen . map go
---   where
---     go constr =
---         let x = mkName "x"
---          in normalClause [ConP (mkName constr) [VarP x]]
---                    (VarE 'toPersistValue `AppE` VarE x)
 
 -- | Check that all of Persistent's required extensions are enabled, or else fail compilation
 --

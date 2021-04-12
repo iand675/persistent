@@ -1720,9 +1720,9 @@ mockMigration mig = do
                 , connLimitOffset = undefined
                 , connLogFunc = undefined
                 }
-        result = runReaderT $ runWriterT $ runWriterT mig
+        result = runReaderT $ unwrapTransaction $ runWriterT $ runWriterT mig
     resp <- result sqlbackend
-    mapM_ T.putStrLn $ map snd $ snd resp
+    mapM_ (T.putStrLn . snd) $ snd resp
 
 putManySql :: EntityDef -> Int -> Text
 putManySql ent n = putManySql' conflictColumns fields ent n
