@@ -7,6 +7,7 @@ module ForeignKey where
 import Data.Proxy
 import qualified Data.List as List
 import Init
+import UnliftIO.Resource
 
 -- mpsGeneric = False is due to a bug or at least lack of a feature in mkKeyTypeDec TH.hs
 share [mkPersist persistSettings { mpsGeneric = False }, mkMigrate "compositeMigrate"] [persistLowerCase|
@@ -99,7 +100,7 @@ Chain3
     deriving Show Eq
 |]
 
-specsWith :: (MonadIO m, MonadFail m) => RunDb SqlBackend m -> Spec
+specsWith :: (MonadUnliftIO m, MonadFail m) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "foreign keys options" $ do
     it "delete cascades" $ runDb $ do
         kf <- insert $ Parent 1
@@ -134,15 +135,14 @@ specsWith runDb = describe "foreign keys options" $ do
         Just _ <- get sccId
         delete scId
         mres <- get sccId
-        mxs <- selectList @SimpleCascadeChild [] []
-        liftIO $ do
+        mxs <- selectList @_ @SimpleCascadeChild [] []
+        rerunnableIO $ do
             mres `shouldBe` Nothing
             mxs `shouldBe` []
     it "delete cascades with explicit Reference" $ runDb $ do
         kf <- insert $ A 1 40
         insert_ $ B 1 15
         delete kf
-        return ()
         cs <- selectList [] []
         let expected = [] :: [Entity B]
         cs @== expected
@@ -150,7 +150,6 @@ specsWith runDb = describe "foreign keys options" $ do
         kf <- insert $ AComposite 1 20
         insert_ $ BComposite 1 20
         delete kf
-        return ()
         cs <- selectList [] []
         let expected = [] :: [Entity B]
         cs @== expected
@@ -158,7 +157,6 @@ specsWith runDb = describe "foreign keys options" $ do
         kf <- insert $ AComposite 1 20
         insert_ $ BComposite 1 20
         delete kf
-        return ()
         cs <- selectList [] []
         let expected = [] :: [Entity B]
         cs @== expected
@@ -166,7 +164,6 @@ specsWith runDb = describe "foreign keys options" $ do
         kf <- insert $ A 1 20
         insert_ $ BExplicit kf
         delete kf
-        return ()
         cs <- selectList [] []
         let expected = [] :: [Entity B]
         cs @== expected
@@ -214,7 +211,7 @@ specsWith runDb = describe "foreign keys options" $ do
                 `shouldBe`
                     mempty
 
-cleanDB :: (MonadIO m) => SqlPersistT m ()
+cleanDB :: (PersistQueryWrite m, BaseBackend (Backend m) ~ SqlBackend) => m ()
 cleanDB = do
     del @SimpleCascadeChild
     del @SimpleCascade
@@ -233,11 +230,5 @@ cleanDB = do
     del @Chain
     del @Chain2
 
-del
-    :: forall a m.
-    ( PersistEntity a
-    , PersistEntityBackend a ~ SqlBackend
-    , MonadIO m
-    )
-    => SqlPersistT m ()
-del = deleteWhere @_ @_ @a []
+del :: forall record m. (PersistQueryWrite m, PersistRecordBackend record m) => m ()
+del = deleteWhere ([] :: [Filter record])

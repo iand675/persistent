@@ -1,8 +1,13 @@
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE ConstraintKinds #-}
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE UndecidableInstances #-}
+{-# LANGUAGE GeneralizedNewtypeDeriving #-}
+{-# LANGUAGE DerivingStrategies #-}
 module Database.Persist.Sql.Types
     ( module Database.Persist.Sql.Types
     , SqlBackend, SqlReadBackend (..), SqlWriteBackend (..)
     , Statement (..), LogFunc, InsertSqlResult (..)
-    , readToUnknown, readToWrite, writeToUnknown
     , SqlBackendCanRead, SqlBackendCanWrite, SqlReadT, SqlWriteT, IsSqlBackend
     , OverflowNatural(..)
     , ConnectionPoolConfig(..)
@@ -10,10 +15,9 @@ module Database.Persist.Sql.Types
 
 import Database.Persist.Types.Base (FieldCascade)
 
-import Control.Exception (Exception(..))
+import Control.Exception (Exception(..), throwIO)
 import Control.Monad.Logger (NoLoggingT)
-import Control.Monad.Trans.Reader (ReaderT (..))
-import Control.Monad.Trans.Resource (ResourceT)
+import Control.Monad.Trans.Resource (release, MonadUnliftIO, ResourceT, transResourceT, runResourceT)
 import Control.Monad.Trans.Writer (WriterT)
 import Data.Pool (Pool)
 import Data.Text (Text, unpack)
@@ -21,6 +25,18 @@ import Data.Text (Text, unpack)
 import Database.Persist.Types
 import Database.Persist.Sql.Types.Internal
 import Data.Time (NominalDiffTime)
+import Database.Persist.Class.PersistQuery
+import Database.Persist.Class.PersistStore
+import Database.Persist (PersistEntity (entityDef, PersistEntityBackend, EntityField, persistFieldDef), MonadRerunnableIO(..))
+import Control.Monad.Reader (withReaderT, ReaderT(..), MonadFix)
+import Control.Monad.Trans.Reader (asks)
+import Control.Monad.IO.Class
+import Data.Acquire (allocateAcquire, with)
+import Database.Persist.Internal.MonadPersist
+import qualified GHC.TypeLits as GHC
+import Control.Monad.Fail
+import Control.Applicative (Alternative)
+import Control.Monad (MonadPlus)
 
 data Column = Column
     { cName      :: !FieldNameDB
@@ -59,9 +75,9 @@ data PersistentSqlException = StatementAlreadyFinalized Text
     deriving Show
 instance Exception PersistentSqlException
 
-type SqlPersistT = ReaderT SqlBackend
+type SqlPersistT = SqlTransaction SqlBackend
 
-type SqlPersistM = SqlPersistT (NoLoggingT (ResourceT IO))
+type SqlPersistM = SqlPersistT (NoLoggingT IO)
 
 type Sql = Text
 
@@ -76,7 +92,7 @@ type CautiousMigration = [(Bool, Sql)]
 -- * @'ReaderT' 'SqlBackend'@, aka the 'SqlPersistT' transformer for
 --   database interop.
 -- * @'IO'@ for arbitrary IO.
-type Migration = WriterT [Text] (WriterT CautiousMigration (ReaderT SqlBackend IO)) ()
+type Migration = WriterT [Text] (WriterT CautiousMigration (SqlTransaction SqlBackend IO)) ()
 
 type ConnectionPool = Pool SqlBackend
 
@@ -181,3 +197,87 @@ instance Show PersistUnsafeMigrationException where
       displayMigration (False, s) = "    " ++ unpack s ++ ";"
 
 instance Exception PersistUnsafeMigrationException
+
+class (MonadPersist m, BackendCompatible SqlBackend (Backend m)) => MonadPersistSql m where
+  -- | get the SQL string for the table that a PeristEntity represents
+  -- Useful for raw SQL queries
+  --
+  -- Your backend may provide a more convenient tableName function
+  -- which does not operate in a Monad
+  getTableName :: (PersistEntity record , BackendCompatible SqlBackend (Backend m)) => record -> m Text
+
+  -- | get the SQL string for the field that an EntityField represents
+  -- Useful for raw SQL queries
+  --
+  -- Your backend may provide a more convenient fieldName function
+  -- which does not operate in a Monad
+  getFieldName ::
+               ( PersistEntity record
+               , PersistEntityBackend record ~ SqlBackend
+               , BackendCompatible SqlBackend (Backend m)
+               , Monad m
+               )
+               => EntityField record typ -> m Text
+
+  -- TODO this should be harder to access
+  askSqlBackend :: m SqlBackend
+
+data SqlTransactionData backend = SqlTransactionData
+  { sqlTransactionDataBackend :: backend
+  -- , isolationLevel :: IsolationLevel
+  , transactionRetryCount :: Int
+  }
+
+newtype SqlTransaction backend m a = SqlTransaction { unwrapTransaction :: ReaderT backend (ResourceT m) a }
+  deriving newtype (Applicative, Functor, Monad, MonadFix, MonadFail, Alternative, MonadPlus)
+
+runSqlTransaction :: (BackendCompatible SqlBackend backend, MonadUnliftIO m) => backend -> SqlTransaction backend m a -> m a
+runSqlTransaction backend m = runResourceT $ runReaderT (unwrapTransaction m) backend 
+
+instance MonadIO m => MonadRerunnableIO (SqlTransaction backend m) where
+  rerunnableIO = SqlTransaction . liftIO
+
+sqlTransactionHoist :: (forall b. m b -> n b) -> SqlTransaction backend m a -> SqlTransaction backend n a
+sqlTransactionHoist f (SqlTransaction m) =  SqlTransaction $ ReaderT (transResourceT f . runReaderT m)
+
+instance
+  ( GHC.TypeError ('GHC.Text "Cannot run arbitrary IO actions within a transaction. If the IO action is rerunnable, use rerunnableIO")
+  , Monad m
+  )
+  => MonadIO (SqlTransaction backend m) where
+  liftIO = error "Not supported"
+
+instance (MonadIO m, PersistCore backend, BackendCompatible SqlBackend backend) => MonadPersist (SqlTransaction backend m) where
+  type Backend (SqlTransaction backend m) = backend
+  persistThrow = SqlTransaction . liftIO . throwIO
+
+instance (MonadUnliftIO m, BackendCompatible SqlBackend backend) => MonadPersistWith (SqlTransaction backend m) where
+  persistWith aq f = SqlTransaction $ with aq (unwrapTransaction . f)
+
+instance (MonadUnliftIO m, PersistCore backend, BackendCompatible SqlBackend backend) => MonadPersistResource (SqlTransaction backend m) where
+  persistAllocateAcquire = SqlTransaction . allocateAcquire
+  persistRelease = SqlTransaction . liftIO . release
+
+instance (MonadIO m, PersistCore backend, BackendCompatible SqlBackend backend) => MonadPersistSql (SqlTransaction backend m) where
+  askSqlBackend = SqlTransaction (asks projectBackend)
+  getTableName rec = SqlTransaction $ do
+      conn <- asks projectBackend
+      return $ connEscapeTableName conn (entityDef $ Just rec)
+
+  getFieldName rec = SqlTransaction $ do
+      conn <- asks projectBackend
+      return $ connEscapeFieldName conn (fieldDB $ persistFieldDef rec)
+
+instance (
+    MonadUnliftIO m, 
+    PersistCore backend, 
+    BackendCompatible SqlBackend backend, 
+    PersistQueryAcquireRead (SqlTransaction backend m),
+    PersistQueryRead (SqlTransaction backend m)
+  ) => PersistQuerySelect (SqlTransaction backend m) where
+
+projectSqlTransaction :: BackendCompatible sup sub => SqlTransaction sup m a -> SqlTransaction sub m a
+projectSqlTransaction (SqlTransaction m) = SqlTransaction $ withReaderT projectBackend m
+
+unsafeReconstituteTransaction :: (backend -> SqlBackend) -> SqlTransaction SqlBackend m a -> SqlTransaction backend m a
+unsafeReconstituteTransaction f (SqlTransaction m) = SqlTransaction $ withReaderT f m

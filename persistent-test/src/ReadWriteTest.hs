@@ -5,7 +5,7 @@ import Init
 import PersistentTestModels
 
 
-specsWith :: forall m. Runner SqlBackend m => RunDb SqlBackend m -> Spec
+specsWith :: forall m. (MonadUnliftIO m, Runner (SqlTransaction SqlBackend m), MonadPersistSql (SqlTransaction SqlBackend m), MonadPersistSql m) => RunDb SqlBackend m -> Spec
 specsWith originalRunDb = describe "ReadWriteTest" $ do
     let personFilters = [] :: [Filter Person]
     describe "SqlReadBackend" $ do

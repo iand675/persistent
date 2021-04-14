@@ -6,7 +6,6 @@ module MyInit (
   , assertNotEqual
   , assertNotEmpty
   , assertEmpty
-  , isTravis
   , BackendMonad
   , runConn
 
@@ -47,7 +46,7 @@ import Init
     , truncateToMicro, arbText, GenerateKey(..)
     , (@/=), (@==), (==@)
     , assertNotEqual, assertNotEmpty, assertEmpty, asIO
-    , isTravis, RunDb, MonadFail
+    , RunDb, MonadFail
     )
 
 -- re-exports
@@ -89,7 +88,7 @@ type BackendMonad = SqlBackend
 
 runConn :: MonadUnliftIO m => SqlPersistT (LoggingT m) t -> m ()
 runConn f = do
-  travis <- liftIO isTravis
+  travis <- liftIO isCI
   let debugPrint = not travis && _debugOn
   let printDebug = if debugPrint then print . fromLogStr else void . return
   flip runLoggingT (\_ _ _ s -> printDebug s) $ do

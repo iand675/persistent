@@ -6,7 +6,7 @@ module SqliteInit (
   , assertNotEqual
   , assertNotEmpty
   , assertEmpty
-  , isTravis
+  , isCI
   , BackendMonad
   , runConn
 
@@ -47,7 +47,7 @@ import Init
     , truncateToMicro, arbText, liftA2, GenerateKey(..)
     , (@/=), (@==), (==@), MonadFail
     , assertNotEqual, assertNotEmpty, assertEmpty, asIO
-    , isTravis, RunDb
+    , isCI, RunDb
     )
 
 -- re-exports
@@ -92,7 +92,7 @@ sqlite_database :: SqliteConnectionInfo
 sqlite_database = mkSqliteConnectionInfo sqlite_database_file
 runConn :: MonadUnliftIO m => SqlPersistT (LoggingT m) t -> m ()
 runConn f = do
-  travis <- liftIO isTravis
+  travis <- liftIO isCI
   let debugPrint = not travis && _debugOn
   let printDebug = if debugPrint then print . fromLogStr else void . return
   flip runLoggingT (\_ _ _ s -> printDebug s) $ do

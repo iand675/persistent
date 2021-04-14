@@ -135,7 +135,7 @@ share [mkPersist sqlSettings { mpsGeneric = True },  mkMigrate "embedMigrate"] [
   -- SelfDirect
   --  reference SelfDirect
 |]
-cleanDB :: (PersistQuery backend, PersistEntityBackend HasMap ~ backend, MonadIO m) => ReaderT backend m ()
+cleanDB :: (PersistQuery (SqlTransaction backend m), PersistEntityBackend HasMap ~ backend, MonadIO m) => SqlTransaction backend m ()
 cleanDB = do
   deleteWhere ([] :: [Filter (HasEmbedGeneric backend)])
   deleteWhere ([] :: [Filter (HasEmbedsGeneric backend)])
@@ -155,7 +155,7 @@ _unlessM predicate body = do
     b <- liftIO predicate
     unless b body
 
-specsWith :: Runner SqlBackend m => RunDb SqlBackend m -> Spec
+specsWith :: (MonadFail m, MonadUnliftIO m, Runner (SqlTransaction SqlBackend m)) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "embedded entities" $ do
 
   it "simple entities" $ runDb $ do

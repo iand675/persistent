@@ -11,7 +11,6 @@ module Init (
   , assertNotEqual
   , assertNotEmpty
   , assertEmpty
-  , isTravis
 
   , module Database.Persist.Sql
   , module Database.Persist.Sql.Types.Internal
@@ -89,18 +88,18 @@ import Database.Persist.TH ()
 
 -- Data types
 import Data.Int (Int32, Int64)
-
+import Database.Persist.Class (MonadRerunnableIO)
 
 asIO :: IO a -> IO a
 asIO a = a
 
-(@/=), (@==), (==@) :: (HasCallStack, Eq a, Show a, MonadIO m) => a -> a -> m ()
+(@/=), (@==), (==@) :: (HasCallStack, Eq a, Show a, MonadRerunnableIO m) => a -> a -> m ()
 infix 1 @/= --, /=@
-actual @/= expected = liftIO $ assertNotEqual "" expected actual
+actual @/= expected = rerunnableIO $ assertNotEqual "" expected actual
 
 infix 1 @==, ==@
-actual @== expected = liftIO $ actual @?= expected
-expected ==@ actual = liftIO $ expected @=? actual
+actual @== expected = rerunnableIO $ actual @?= expected
+expected ==@ actual = rerunnableIO $ expected @=? actual
 
 {-
 expected /=@ actual = liftIO $ assertNotEqual "" expected actual
@@ -119,13 +118,10 @@ assertEmpty xs = liftIO $ assertBool "" (null xs)
 assertNotEmpty :: (MonadIO m) => [a] -> m ()
 assertNotEmpty xs = liftIO $ assertBool "" (not (null xs))
 
-isTravis :: IO Bool
-isTravis = isCI
-
 isCI :: IO Bool
 isCI =  do
     env <- liftIO getEnvironment
-    return $ case lookup "TRAVIS" env <|> lookup "CI" env of
+    return $ case lookup "CI" env of
         Just "true" -> True
         _ -> False
 
@@ -136,7 +132,7 @@ persistSettings = sqlSettings { mpsGeneric = True }
 instance Arbitrary PersistValue where
     arbitrary = PersistInt64 `fmap` choose (0, maxBound)
 
-instance PersistStore backend => Arbitrary (BackendKey backend) where
+instance PersistField (BackendKey backend) => Arbitrary (BackendKey backend) where
   arbitrary = (errorLeft . fromPersistValue) `fmap` arbitrary
     where
       errorLeft x = case x of
@@ -150,7 +146,7 @@ instance GenerateKey SqlBackend where
     generateKey = do
         i <- readIORef keyCounter
         writeIORef keyCounter (i + 1)
-        return $ SqlBackendKey $ i
+        return $ SqlBackendKey i
 
 keyCounter :: IORef Int64
 keyCounter = unsafePerformIO $ newIORef 1
@@ -184,7 +180,7 @@ truncateToMicro p = let
 truncateUTCTime :: UTCTime -> Gen UTCTime
 truncateUTCTime (UTCTime d dift) = do
   let pico = fromRational . toRational $ dift :: Pico
-      picoi= truncate . (*1000000000000) . toRational $ truncateToMicro pico :: Integer
+      picoi= truncate . (* 1000000000000) . toRational $ truncateToMicro pico :: Integer
       -- https://github.com/lpsmith/postgresql-simple/issues/123
       d' = max d $ fromGregorian 1950 1 1
   return $ UTCTime d' $ picosecondsToDiffTime picoi
@@ -199,19 +195,19 @@ arbText =
   <$> arbitrary
   where forbidden = [NotAssigned, PrivateUse]
 
-type Runner backend m =
+type Runner m =
     ( MonadIO m, MonadUnliftIO m, MonadFail m
     , MonadThrow m, MonadBaseControl IO m
-    , PersistStoreWrite backend, PersistStoreWrite (BaseBackend backend)
-    , GenerateKey backend
-    , HasPersistBackend backend
-    , PersistUniqueWrite backend
-    , PersistQueryWrite backend
-    , backend ~ BaseBackend backend
-    , PersistQueryRead backend
+    , PersistStoreWrite m
+    , GenerateKey (Backend m)
+    , HasPersistBackend (Backend m)
+    , PersistUniqueWrite m
+    , PersistQueryWrite m
+    , Backend m ~ BaseBackend (Backend m)
+    , PersistQueryRead m
     )
 
-type RunDb backend m = ReaderT backend m () -> IO ()
+type RunDb backend m = SqlTransaction backend m () -> IO ()
 
 changeBackend
     :: forall backend backend' m. MonadUnliftIO m
@@ -219,4 +215,4 @@ changeBackend
     -> RunDb backend m
     -> RunDb backend' m
 changeBackend f runDb =
-    runDb . ReaderT . (. f) . runReaderT
+    runDb . SqlTransaction . ReaderT . (. f) . runReaderT . unwrapTransaction

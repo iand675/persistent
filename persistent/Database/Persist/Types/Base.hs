@@ -6,6 +6,9 @@ module Database.Persist.Types.Base
     ( module Database.Persist.Types.Base
     , PersistValue(.., PersistLiteral, PersistLiteralEscaped, PersistDbSpecific)
     , LiteralType(..)
+    , MonadPersist (Backend)
+    , MonadPersistWith ()
+    , MonadPersistResource ()
     ) where
 
 import Control.Arrow (second)
@@ -30,6 +33,7 @@ import Data.Text.Encoding.Error (lenientDecode)
 import Data.Time (Day, TimeOfDay, UTCTime)
 import qualified Data.Vector as V
 import Data.Word (Word32)
+import Database.Persist.Internal.MonadPersist
 import Numeric (showHex, readHex)
 import Web.PathPieces (PathPiece(..))
 import Web.HttpApiData (ToHttpApiData (..), FromHttpApiData (..), parseUrlPieceMaybe, showTextData, readTextData, parseBoundedTextData)

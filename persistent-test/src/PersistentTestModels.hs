@@ -241,8 +241,7 @@ instance (PersistEntity a) => PersistEntity (ReverseFieldOrder a) where
     fieldLens = error "ReverseFieldOrder.fieldLens"
 
 cleanDB
-    :: (MonadIO m, PersistQuery backend, PersistStoreWrite (BaseBackend backend))
-    => ReaderT backend m ()
+    :: forall m backend. (PersistCore (BaseBackend (Backend m)), backend ~ Backend m, PersistQueryWrite m, Ord (BackendKey (BaseBackend backend)), Show (BackendKey (BaseBackend backend)), PersistField (BackendKey (BaseBackend backend))) => m ()
 cleanDB = do
   deleteWhere ([] :: [Filter (PersonGeneric backend)])
   deleteWhere ([] :: [Filter (Person1Generic backend)])

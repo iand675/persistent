@@ -1,5 +1,6 @@
 {-# language ScopedTypeVariables, DataKinds #-}
 
+{-# LANGUAGE PartialTypeSignatures #-}
 module RawSqlTest where
 
 import Data.Coerce
@@ -11,7 +12,7 @@ import Init
 import PersistTestPetType
 import PersistentTestModels
 
-specsWith :: Runner SqlBackend m => RunDb SqlBackend m -> Spec
+specsWith :: forall m. (MonadUnliftIO m, Runner (SqlTransaction SqlBackend m)) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "rawSql" $ do
     it "2+2" $ runDb $ do
         ret <- rawSql "SELECT 2+2" []
@@ -68,7 +69,7 @@ specsWith runDb = describe "rawSql" $ do
                              , "FROM ", escape "Person"
                              ]
         ret1 <- rawSql query []
-        ret2 <- rawSql query [] :: MonadIO m => SqlPersistT m [Entity (ReverseFieldOrder Person)]
+        ret2 <- rawSql query [] :: SqlTransaction SqlBackend m [Entity (ReverseFieldOrder Person)]
         liftIO $ ret1 @?= [Entity p1k p1]
         liftIO $ ret2 @?= [Entity (RFOKey $ unPersonKey p1k) (RFO p1)]
 
@@ -103,8 +104,8 @@ specsWith runDb = describe "rawSql" $ do
 
 
     it "OUTER JOIN" $ runDb $ do
-        let insert' :: (PersistStore backend, PersistEntity val, PersistEntityBackend val ~ BaseBackend backend, MonadIO m)
-                    => val -> ReaderT backend m (Key val, val)
+        let insert' :: (PersistStore (SqlTransaction backend m), PersistEntity val, PersistEntityBackend val ~ BaseBackend backend, MonadUnliftIO m)
+                    => val -> SqlTransaction backend m (Key val, val)
             insert' v = insert v >>= \k -> return (k, v)
         (p1k, p1) <- insert' $ Person "Mathias"   23 Nothing
         (p2k, p2) <- insert' $ Person "Norbert"   44 Nothing
@@ -127,8 +128,8 @@ specsWith runDb = describe "rawSql" $ do
 
     it "handles lower casing" $
         runDb $ do
-            C.runConduitRes $ rawQuery "SELECT full_name from lower_case_table WHERE my_id=5" [] C..| CL.sinkNull
-            C.runConduitRes $ rawQuery "SELECT something_else from ref_table WHERE id=4" [] C..| CL.sinkNull
+            C.runConduit $ rawQuery "SELECT full_name from lower_case_table WHERE my_id=5" [] C..| CL.sinkNull
+            C.runConduit $ rawQuery "SELECT something_else from ref_table WHERE id=4" [] C..| CL.sinkNull
 
     it "commit/rollback" $ do
         caseCommitRollback runDb
@@ -140,10 +141,10 @@ specsWith runDb = describe "rawSql" $ do
         ret <- rawSql "SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?" $ map PersistInt64 [1..15]
         liftIO $ ret @?= [(Single (1::Int), Single (2::Int), Single (3::Int), Single (4::Int), Single (5::Int), Single (6::Int), Single (7::Int), Single (8::Int), Single (9::Int), Single (10::Int), Single (11::Int), Single (12::Int), Single (13::Int), Single (14::Int), Single (15::Int))]
 
-getEscape :: MonadReader SqlBackend m => m (Text -> Text)
-getEscape = asks connEscapeRawName
+getEscape :: MonadPersistSql m => m (Text -> Text)
+getEscape = connEscapeRawName <$> askSqlBackend
 
-caseCommitRollback :: Runner SqlBackend m => RunDb SqlBackend m -> Assertion
+caseCommitRollback :: (MonadUnliftIO m, Runner (SqlTransaction SqlBackend m)) => RunDb SqlBackend m -> Assertion
 caseCommitRollback runDb = runDb $ do
     let filt :: [Filter Person1]
         filt = []

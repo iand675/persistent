@@ -18,8 +18,8 @@ Idempotency
     field7 Double sqltype=double(6,5)
 |]
 
-specsWith :: (MonadIO m) => RunDb SqlBackend m -> Spec
+specsWith :: MonadUnliftIO m => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "MySQL migration with backend-specific sqltypes" $ do
   it "is idempotent" $ runDb $ do
       again <- getMigration migration
-      liftIO $ again @?= []
+      rerunnableIO $ again @?= []

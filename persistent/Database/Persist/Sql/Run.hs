@@ -30,7 +30,7 @@ import Database.Persist.SqlBackend.Internal.StatementCache
 -- performs no timeout checks.
 runSqlPool
     :: forall backend m a. (MonadUnliftIO m, BackendCompatible SqlBackend backend)
-    => ReaderT backend m a -> Pool backend -> m a
+    => SqlTransaction backend m a -> Pool backend -> m a
 runSqlPool r pconn = do
     rawRunSqlPool r pconn Nothing
 
@@ -39,7 +39,7 @@ runSqlPool r pconn = do
 -- @since 2.9.0
 runSqlPoolWithIsolation
     :: forall backend m a. (MonadUnliftIO m, BackendCompatible SqlBackend backend)
-    => ReaderT backend m a -> Pool backend -> IsolationLevel -> m a
+    => SqlTransaction backend m a -> Pool backend -> IsolationLevel -> m a
 runSqlPoolWithIsolation r pconn i =
     rawRunSqlPool r pconn (Just i)
 
@@ -49,13 +49,13 @@ runSqlPoolWithIsolation r pconn i =
 -- @since 2.12.0.0
 runSqlPoolNoTransaction
     :: forall backend m a. (MonadUnliftIO m, BackendCompatible SqlBackend backend)
-    => ReaderT backend m a -> Pool backend -> Maybe IsolationLevel -> m a
+    => SqlTransaction backend m a -> Pool backend -> Maybe IsolationLevel -> m a
 runSqlPoolNoTransaction r pconn i =
     runSqlPoolWithHooks r pconn i (\_ -> pure ()) (\_ -> pure ()) (\_ _ -> pure ())
 
 rawRunSqlPool
     :: forall backend m a. (MonadUnliftIO m, BackendCompatible SqlBackend backend)
-    => ReaderT backend m a -> Pool backend -> Maybe IsolationLevel -> m a
+    => SqlTransaction backend m a -> Pool backend -> Maybe IsolationLevel -> m a
 rawRunSqlPool r pconn mi =
     runSqlPoolWithHooks r pconn mi before after onException
   where
@@ -80,7 +80,7 @@ rawRunSqlPool r pconn mi =
 -- @since 2.12.0.0
 runSqlPoolWithHooks
     :: forall backend m a before after onException. (MonadUnliftIO m, BackendCompatible SqlBackend backend)
-    => ReaderT backend m a
+    => SqlTransaction backend m a
     -> Pool backend
     -> Maybe IsolationLevel
     -> (backend -> m before)
@@ -97,7 +97,7 @@ runSqlPoolWithHooks r pconn i before after onException =
     withResource pconn $ \conn ->
     UE.mask $ \restore -> do
         _ <- restore $ runInIO $ before conn
-        a <- restore (runInIO (runReaderT r conn))
+        a <- restore (runInIO (runSqlTransaction conn r))
             `UE.catchAny` \e -> do
                 _ <- restore $ runInIO $ onException conn e
                 UE.throwIO e
@@ -152,29 +152,29 @@ acquireSqlConnWithIsolation
     => IsolationLevel -> m (Acquire backend)
 acquireSqlConnWithIsolation = rawAcquireSqlConn . Just
 
-runSqlConn :: forall backend m a. (MonadUnliftIO m, BackendCompatible SqlBackend backend) => ReaderT backend m a -> backend -> m a
-runSqlConn r conn = with (acquireSqlConn conn) $ runReaderT r
+runSqlConn :: forall backend m a. (MonadUnliftIO m, BackendCompatible SqlBackend backend) => SqlTransaction backend m a -> backend -> m a
+runSqlConn r conn = with (acquireSqlConn conn) $ \b -> runSqlTransaction b r
 
 -- | Like 'runSqlConn', but supports specifying an isolation level.
 --
 -- @since 2.9.0
-runSqlConnWithIsolation :: forall backend m a. (MonadUnliftIO m, BackendCompatible SqlBackend backend) => ReaderT backend m a -> backend -> IsolationLevel -> m a
+runSqlConnWithIsolation :: forall backend m a. (MonadUnliftIO m, BackendCompatible SqlBackend backend) => SqlTransaction backend m a -> backend -> IsolationLevel -> m a
 runSqlConnWithIsolation r conn isolation =
-  with (acquireSqlConnWithIsolation isolation conn) $ runReaderT r
+  with (acquireSqlConnWithIsolation isolation conn) $ \b -> runSqlTransaction b r
 
 runSqlPersistM
     :: (BackendCompatible SqlBackend backend)
-    => ReaderT backend (NoLoggingT (ResourceT IO)) a -> backend -> IO a
+    => SqlTransaction backend (NoLoggingT (ResourceT IO)) a -> backend -> IO a
 runSqlPersistM x conn = runResourceT $ runNoLoggingT $ runSqlConn x conn
 
 runSqlPersistMPool
     :: (BackendCompatible SqlBackend backend)
-    => ReaderT backend (NoLoggingT (ResourceT IO)) a -> Pool backend -> IO a
+    => SqlTransaction backend (NoLoggingT (ResourceT IO)) a -> Pool backend -> IO a
 runSqlPersistMPool x pool = runResourceT $ runNoLoggingT $ runSqlPool x pool
 
 liftSqlPersistMPool
     :: forall backend m a. (MonadIO m, BackendCompatible SqlBackend backend)
-    => ReaderT backend (NoLoggingT (ResourceT IO)) a -> Pool backend -> m a
+    => SqlTransaction backend (NoLoggingT (ResourceT IO)) a -> Pool backend -> m a
 liftSqlPersistMPool x pool = liftIO (runSqlPersistMPool x pool)
 
 withSqlPool

@@ -4,6 +4,8 @@ import Data.Function (on)
 
 import Init
 import PersistentTestModels
+import Database.Persist.Class.PersistQuery
+import Database.Persist.Class.PersistStore (PersistBackend)
 
 -- | MongoDB assumes that a @NULL@ value in the database is some "empty"
 -- value. So a query that does @+ 2@ to a @NULL@ value results in @2@. SQL
@@ -20,7 +22,7 @@ data BackendUpsertKeyBehavior
     | UpsertPreserveOldKey
 
 specsWith
-    :: forall backend m. Runner backend m
+    :: forall backend m. (Runner (SqlTransaction backend m), MonadUnliftIO m, PersistQueryAcquireRead (SqlTransaction backend m), BackendCompatible SqlBackend backend, PersistBackend backend, PersistCore (BackendKey backend))
     => RunDb backend m
     -> BackendNullUpdateBehavior
     -> BackendUpsertKeyBehavior

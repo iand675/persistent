@@ -24,7 +24,7 @@ MigrateTestV2 sql=gen_migrate_test
   cromulence Int
 |]
 
-specsWith :: Runner SqlBackend m => RunDb SqlBackend m -> Spec
+specsWith :: (MonadUnliftIO m, MonadFail m) => Runner (SqlTransaction SqlBackend m) => RunDb SqlBackend m -> Spec
 specsWith runDB = describe "PersistLiteral field" $ do
     it "should read a generated column" $ runDB $ do
         rawExecute "DROP TABLE IF EXISTS gen_test;" []
@@ -37,17 +37,17 @@ specsWith runDB = describe "PersistLiteral field" $ do
             , genTestFieldThree = Nothing
             }
         Just (Entity _ GenTest{..}) <- selectFirst [] []
-        liftIO $ genTestFieldThree @?= Just "like, literally this exact string"
+        rerunnableIO $ genTestFieldThree @?= Just "like, literally this exact string"
 
         k1 <- insert $ MigrateTestV1 0 0
         Just (MigrateTestV1 sickness1 cromulence1) <- get k1
-        liftIO $ sickness1 @?= 0
-        liftIO $ cromulence1  @?= 5
+        rerunnableIO $ sickness1 @?= 0
+        rerunnableIO $ cromulence1  @?= 5
 
     it "should support adding or removing generation expressions from columns" $ runDB $ do
         runMigration migrate2
 
         k2 <- insert $ MigrateTestV2 0 0
         Just (MigrateTestV2 sickness2 cromulence2) <- get k2
-        liftIO $ sickness2 @?= 3
-        liftIO $ cromulence2 @?= 0
+        rerunnableIO $ sickness2 @?= 3
+        rerunnableIO $ cromulence2 @?= 0

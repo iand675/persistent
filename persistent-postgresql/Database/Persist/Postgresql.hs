@@ -88,6 +88,7 @@ import Data.Text.Read (rational)
 import Data.Time (utc, NominalDiffTime, localTimeToUTC)
 import System.Environment (getEnvironment)
 
+import Database.Persist.Class.PersistStore
 import Database.Persist.Sql
 import Database.Persist.SqlBackend
 import Database.Persist.SqlBackend.StatementCache
@@ -1678,7 +1679,7 @@ mockMigrate allDefs _ entity = fmap (fmap $ map showAlterDb) $ do
             -- for https://github.com/yesodweb/persistent/issues/152
 
     createText newcols fdefs udspair =
-        (addTable newcols entity) : uniques ++ references ++ foreignsAlt
+        addTable newcols entity : uniques ++ references ++ foreignsAlt
       where
         uniques = flip concatMap udspair $ \(uname, ucols) ->
                 [AlterTable name $ AddUniqueConstraint uname ucols]

@@ -1,17 +1,17 @@
 {-# LANGUAGE ExistentialQuantification #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE TypeApplications #-}
 
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 
+{-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE UndecidableInstances #-}
 module Database.Persist.Sql.Orphan.PersistQuery
     ( deleteWhereCount
     , updateWhereCount
     , decorateSQLWithLimitOffset
     ) where
 
-import Control.Exception (throwIO)
-import Control.Monad.IO.Class
-import Control.Monad.Trans.Reader (ReaderT, ask)
 import Data.ByteString.Char8 (readInteger)
 import Data.Conduit
 import qualified Data.Conduit.List as CL
@@ -29,66 +29,22 @@ import Database.Persist.Sql.Util (
 import Database.Persist.Sql.Types.Internal (SqlBackend(..), SqlReadBackend, SqlWriteBackend)
 import Database.Persist.Sql.Raw
 import Database.Persist.Sql.Orphan.PersistStore (withRawQuery)
+import Database.Persist.Sql.Types
+import Database.Persist.Class.PersistQuery
+import Control.Monad (void)
+import Control.Monad.IO.Unlift
+import Database.Persist.Internal.MonadPersist (persistThrow)
 
--- orphaned instance for convenience of modularity
-instance PersistQueryRead SqlBackend where
-    count filts = do
-        conn <- ask
-        let wher = if null filts
-                    then ""
-                    else filterClause False conn filts
-        let sql = mconcat
-                [ "SELECT COUNT(*) FROM "
-                , connEscapeTableName conn t
-                , wher
-                ]
-        withRawQuery sql (getFiltsValues conn filts) $ do
-            mm <- CL.head
-            case mm of
-              Just [PersistInt64 i] -> return $ fromIntegral i
-              Just [PersistDouble i] ->return $ fromIntegral (truncate i :: Int64) -- gb oracle
-              Just [PersistByteString i] -> case readInteger i of -- gb mssql
-                                              Just (ret,"") -> return $ fromIntegral ret
-                                              xs -> error $ "invalid number i["++show i++"] xs[" ++ show xs ++ "]"
-              Just xs -> error $ "count:invalid sql  return xs["++show xs++"] sql["++show sql++"]"
-              Nothing -> error $ "count:invalid sql returned nothing sql["++show sql++"]"
-      where
-        t = entityDef $ dummyFromFilts filts
-
-    exists filts = do
-        conn <- ask
-        let wher = if null filts
-                    then ""
-                    else filterClause False conn filts
-        let sql = mconcat
-                [ "SELECT EXISTS(SELECT 1 FROM "
-                , connEscapeTableName conn t
-                , wher
-                , ")"
-                ]
-        withRawQuery sql (getFiltsValues conn filts) $ do
-            mm <- CL.head
-            case mm of
-              Just [PersistBool b]  -> return b -- Postgres
-              Just [PersistInt64 i] -> return $ i > 0 -- MySQL, SQLite
-              Just [PersistDouble i] -> return $ (truncate i :: Int64) > 0 -- gb oracle
-              Just [PersistByteString i] -> case readInteger i of -- gb mssql
-                                              Just (ret,"") -> return $ ret > 0
-                                              xs -> error $ "invalid number i["++show i++"] xs[" ++ show xs ++ "]"
-              Just xs -> error $ "PersistQuery.exists: Expected a boolean, int, double, or bytestring; got: " ++ show xs ++ " for query: " ++ show sql
-              Nothing -> error $ "PersistQuery.exists: Expected a boolean, int, double, or bytestring; got: Nothing for query: " ++ show sql
-      where
-        t = entityDef $ dummyFromFilts filts
-
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistQueryAcquireRead (SqlTransaction SqlBackend m) where
     selectSourceRes filts opts = do
-        conn <- ask
+        conn <- askSqlBackend
         srcRes <- rawQueryRes (sql conn) (getFiltsValues conn filts)
         return $ fmap (.| CL.mapM parse) srcRes
       where
         (limit, offset, orders) = limitOffsetOrder opts
 
         parse vals = case parseEntityValues t vals of
-                       Left s -> liftIO $ throwIO $ PersistMarshalError s
+                       Left s -> persistThrow $ PersistMarshalError s
                        Right row -> return row
         t = entityDef $ dummyFromFilts filts
         wher conn = if null filts
@@ -109,7 +65,7 @@ instance PersistQueryRead SqlBackend where
             ]
 
     selectKeysRes filts opts = do
-        conn <- ask
+        conn <- askSqlBackend
         srcRes <- rawQueryRes (sql conn) (getFiltsValues conn filts)
         return $ fmap (.| CL.mapM parse) srcRes
       where
@@ -150,36 +106,96 @@ instance PersistQueryRead SqlBackend where
             case keyFromValues keyvals of
                 Right k -> return k
                 Left err -> error $ "selectKeysImpl: keyFromValues failed" <> show err
-instance PersistQueryRead SqlReadBackend where
-    count filts = withBaseBackend $ count filts
-    exists filts = withBaseBackend $ exists filts
-    selectSourceRes filts opts = withBaseBackend $ selectSourceRes filts opts
-    selectKeysRes filts opts = withBaseBackend $ selectKeysRes filts opts
-instance PersistQueryRead SqlWriteBackend where
-    count filts = withBaseBackend $ count filts
-    exists filts = withBaseBackend $ exists filts
-    selectSourceRes filts opts = withBaseBackend $ selectSourceRes filts opts
-    selectKeysRes filts opts = withBaseBackend $ selectKeysRes filts opts
 
-instance PersistQueryWrite SqlBackend where
-    deleteWhere filts = do
-        _ <- deleteWhereCount filts
-        return ()
-    updateWhere filts upds = do
-        _ <- updateWhereCount filts upds
-        return ()
-instance PersistQueryWrite SqlWriteBackend where
-    deleteWhere filts = withBaseBackend $ deleteWhere filts
-    updateWhere filts upds = withBaseBackend $ updateWhere filts upds
+-- orphaned instance for convenience of modularity
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistQueryRead (SqlTransaction SqlBackend m) where
+    count filts = do
+        conn <- askSqlBackend
+        let wher = if null filts
+                    then ""
+                    else filterClause False conn filts
+        let sql = mconcat
+                [ "SELECT COUNT(*) FROM "
+                , connEscapeTableName conn t
+                , wher
+                ]
+        withRawQuery sql (getFiltsValues conn filts) $ do
+            mm <- CL.head
+            case mm of
+              Just [PersistInt64 i] -> return $ fromIntegral i
+              Just [PersistDouble i] ->return $ fromIntegral (truncate i :: Int64) -- gb oracle
+              Just [PersistByteString i] -> case readInteger i of -- gb mssql
+                                              Just (ret,"") -> return $ fromIntegral ret
+                                              xs -> error $ "invalid number i["++show i++"] xs[" ++ show xs ++ "]"
+              Just xs -> error $ "count:invalid sql  return xs["++show xs++"] sql["++show sql++"]"
+              Nothing -> error $ "count:invalid sql returned nothing sql["++show sql++"]"
+      where
+        t = entityDef $ dummyFromFilts filts
+
+    exists filts = do
+        conn <- askSqlBackend
+        let wher = if null filts
+                    then ""
+                    else filterClause False conn filts
+        let sql = mconcat
+                [ "SELECT EXISTS(SELECT 1 FROM "
+                , connEscapeTableName conn t
+                , wher
+                , ")"
+                ]
+        withRawQuery sql (getFiltsValues conn filts) $ do
+            mm <- CL.head
+            case mm of
+              Just [PersistBool b]  -> return b -- Postgres
+              Just [PersistInt64 i] -> return $ i > 0 -- MySQL, SQLite
+              Just [PersistDouble i] -> return $ (truncate i :: Int64) > 0 -- gb oracle
+              Just [PersistByteString i] -> case readInteger i of -- gb mssql
+                                              Just (ret,"") -> return $ ret > 0
+                                              xs -> error $ "invalid number i["++show i++"] xs[" ++ show xs ++ "]"
+              Just xs -> error $ "PersistQuery.exists: Expected a boolean, int, double, or bytestring; got: " ++ show xs ++ " for query: " ++ show sql
+              Nothing -> error $ "PersistQuery.exists: Expected a boolean, int, double, or bytestring; got: Nothing for query: " ++ show sql
+      where
+        t = entityDef $ dummyFromFilts filts
+
+
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m), MonadPersistResource (SqlTransaction SqlReadBackend m)) => PersistQueryRead (SqlTransaction SqlReadBackend m) where
+    count filts = projectSqlTransaction @SqlBackend $ count filts
+    exists filts = projectSqlTransaction @SqlBackend $ exists filts
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m), MonadPersistResource (SqlTransaction SqlReadBackend m)) => PersistQueryAcquireRead (SqlTransaction SqlReadBackend m) where
+    selectSourceRes filts opts = do
+        aq <- projectSqlTransaction @SqlBackend $ selectSourceRes filts opts
+        pure (transPipe (unsafeReconstituteTransaction persistBackend) <$> aq)
+    selectKeysRes filts opts = do
+        aq <- projectSqlTransaction @SqlBackend $ selectKeysRes filts opts
+        pure (transPipe (unsafeReconstituteTransaction persistBackend) <$> aq)
+
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlWriteBackend m), MonadPersistResource (SqlTransaction SqlBackend m)) => PersistQueryRead (SqlTransaction SqlWriteBackend m) where
+    count filts = projectSqlTransaction @SqlBackend $ count filts
+    exists filts = projectSqlTransaction @SqlBackend $ exists filts
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m), MonadPersistResource (SqlTransaction SqlWriteBackend m)) => PersistQueryAcquireRead (SqlTransaction SqlWriteBackend m) where
+    selectSourceRes filts opts = do
+        aq <- projectSqlTransaction @SqlBackend $ selectSourceRes filts opts
+        pure (transPipe (unsafeReconstituteTransaction persistBackend) <$> aq)
+    selectKeysRes filts opts = do
+        aq <- projectSqlTransaction @SqlBackend $ selectKeysRes filts opts
+        pure (transPipe (unsafeReconstituteTransaction persistBackend) <$> aq)
+
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistQueryWrite (SqlTransaction SqlBackend m) where
+    deleteWhere = void . deleteWhereCount
+    updateWhere filts upds = void $ updateWhereCount filts upds
+
+instance (MonadUnliftIO m, MonadPersistSql m, MonadPersistResource (SqlTransaction SqlBackend m), MonadPersistResource (SqlTransaction SqlWriteBackend m)) => PersistQueryWrite (SqlTransaction SqlWriteBackend m) where
+    deleteWhere filts = projectSqlTransaction @SqlBackend $ deleteWhere filts
+    updateWhere filts upds = projectSqlTransaction @SqlBackend $ updateWhere filts upds
 
 -- | Same as 'deleteWhere', but returns the number of rows affected.
 --
 -- @since 1.1.5
-deleteWhereCount :: (PersistEntity val, MonadIO m, PersistEntityBackend val ~ SqlBackend, BackendCompatible SqlBackend backend)
-                 => [Filter val]
-                 -> ReaderT backend m Int64
-deleteWhereCount filts = withCompatibleBackend $ do
-    conn <- ask
+deleteWhereCount :: (PersistEntity record, MonadPersistSql m, BackendCompatible SqlBackend (Backend m), BackendCompatible SqlBackend (PersistEntityBackend record), PersistRawSql m)
+                 => [Filter record]
+                 -> m Int64
+deleteWhereCount filts = do
+    conn <- askSqlBackend
     let t = entityDef $ dummyFromFilts filts
     let wher = if null filts
                 then ""
@@ -194,13 +210,13 @@ deleteWhereCount filts = withCompatibleBackend $ do
 -- | Same as 'updateWhere', but returns the number of rows affected.
 --
 -- @since 1.1.5
-updateWhereCount :: (PersistEntity val, MonadIO m, SqlBackend ~ PersistEntityBackend val, BackendCompatible SqlBackend backend)
+updateWhereCount :: (PersistEntity val, MonadPersistSql m, PersistRawSql m, SqlBackend ~ PersistEntityBackend val, BackendCompatible SqlBackend (Backend m))
                  => [Filter val]
                  -> [Update val]
-                 -> ReaderT backend m Int64
+                 -> m Int64
 updateWhereCount _ [] = return 0
-updateWhereCount filts upds = withCompatibleBackend $ do
-    conn <- ask
+updateWhereCount filts upds = do
+    conn <- askSqlBackend
     let wher = if null filts
                 then ""
                 else filterClause False conn filts
@@ -217,24 +233,24 @@ updateWhereCount filts upds = withCompatibleBackend $ do
   where
     t = entityDef $ dummyFromFilts filts
 
-fieldName ::  forall record typ. (PersistEntity record, PersistEntityBackend record ~ SqlBackend) => EntityField record typ -> FieldNameDB
+fieldName ::  forall record typ. (PersistEntity record, BackendCompatible SqlBackend (PersistEntityBackend record)) => EntityField record typ -> FieldNameDB
 fieldName f = fieldDB $ persistFieldDef f
 
 dummyFromFilts :: [Filter v] -> Maybe v
 dummyFromFilts _ = Nothing
 
-getFiltsValues :: forall val. (PersistEntity val, PersistEntityBackend val ~ SqlBackend)
+getFiltsValues :: forall val. (PersistEntity val, BackendCompatible SqlBackend (PersistEntityBackend val))
                => SqlBackend -> [Filter val] -> [PersistValue]
 getFiltsValues conn = snd . filterClauseHelper False False conn OrNullNo
 
 data OrNull = OrNullYes | OrNullNo
 
-filterClauseHelper :: (PersistEntity val, PersistEntityBackend val ~ SqlBackend)
+filterClauseHelper :: (PersistEntity record, BackendCompatible SqlBackend (PersistEntityBackend record))
              => Bool -- ^ include table name?
              -> Bool -- ^ include WHERE?
              -> SqlBackend
              -> OrNull
-             -> [Filter val]
+             -> [Filter record]
              -> (Text, [PersistValue])
 filterClauseHelper includeTable includeWhere conn orNull filters =
     (if not (T.null sql) && includeWhere
@@ -387,10 +403,10 @@ filterClauseHelper includeTable includeWhere conn orNull filters =
         showSqlFilter NotIn = " NOT IN "
         showSqlFilter (BackendSpecificFilter s) = s
 
-filterClause :: (PersistEntity val, PersistEntityBackend val ~ SqlBackend)
+filterClause :: (PersistEntity record, BackendCompatible SqlBackend (PersistEntityBackend record))
              => Bool -- ^ include table name?
              -> SqlBackend
-             -> [Filter val]
+             -> [Filter record]
              -> Text
 filterClause b c = fst . filterClauseHelper b True c OrNullNo
 

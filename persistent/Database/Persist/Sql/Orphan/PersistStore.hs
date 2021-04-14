@@ -1,10 +1,15 @@
 {-# LANGUAGE ExistentialQuantification #-}
+{-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE RankNTypes #-}
 
 {-# OPTIONS_GHC -fno-warn-orphans #-}
 
+{-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE UndecidableInstances #-}
 module Database.Persist.Sql.Orphan.PersistStore
   ( withRawQuery
   , BackendKey(..)
@@ -17,10 +22,6 @@ module Database.Persist.Sql.Orphan.PersistStore
   ) where
 
 import GHC.Generics (Generic)
-import Control.Exception (throwIO)
-import Control.Monad.IO.Class
-import Control.Monad.Trans.Reader (ReaderT, ask, withReaderT)
-import Data.Acquire (with)
 import qualified Data.Aeson as A
 import Data.ByteString.Char8 (readInteger)
 import Data.Conduit (ConduitM, (.|), runConduit)
@@ -47,15 +48,18 @@ import Database.Persist.Sql.Types.Internal
 import Database.Persist.Sql.Util (
     dbIdColumns, keyAndEntityColumnNames, parseEntityValues, entityColumnNames
   , updatePersistValue, mkUpdateText, commaSeparated, mkInsertValues)
+import Database.Persist.Class.PersistStore
+import Control.Monad.IO.Unlift
+import Database.Persist.Internal.MonadPersist (persistWith)
 
-withRawQuery :: MonadIO m
+withRawQuery :: (MonadPersistWith m, PersistRawSql m)
              => Text
              -> [PersistValue]
-             -> ConduitM [PersistValue] Void IO a
-             -> ReaderT SqlBackend m a
+             -> ConduitM [PersistValue] Void m a
+             -> m a
 withRawQuery sql vals sink = do
     srcRes <- rawQueryRes sql vals
-    liftIO $ with srcRes (\src -> runConduit $ src .| sink)
+    persistWith srcRes (\src -> runConduit $ src .| sink)
 
 toSqlKey :: ToBackendKey SqlBackend record => Int64 -> Key record
 toSqlKey = fromBackendKey . SqlBackendKey
@@ -69,44 +73,14 @@ whereStmtForKey conn k =
   $ map (<> "=? ")
   $ dbIdColumns conn entDef
   where
-    entDef = entityDef $ dummyFromKey k
+    entDef = entityDef k
 
 whereStmtForKeys :: PersistEntity record => SqlBackend -> [Key record] -> Text
 whereStmtForKeys conn ks = T.intercalate " OR " $ whereStmtForKey conn `fmap` ks
 
--- | get the SQL string for the table that a PeristEntity represents
--- Useful for raw SQL queries
---
--- Your backend may provide a more convenient tableName function
--- which does not operate in a Monad
-getTableName :: forall record m backend.
-             ( PersistEntity record
-             , BackendCompatible SqlBackend backend
-             , Monad m
-             ) => record -> ReaderT backend m Text
-getTableName rec = withCompatibleBackend $ do
-    conn <- ask
-    return $ connEscapeTableName conn (entityDef $ Just rec)
-
 -- | useful for a backend to implement tableName by adding escaping
 tableDBName :: (PersistEntity record) => record -> EntityNameDB
 tableDBName rec = entityDB $ entityDef (Just rec)
-
--- | get the SQL string for the field that an EntityField represents
--- Useful for raw SQL queries
---
--- Your backend may provide a more convenient fieldName function
--- which does not operate in a Monad
-getFieldName :: forall record typ m backend.
-             ( PersistEntity record
-             , PersistEntityBackend record ~ SqlBackend
-             , BackendCompatible SqlBackend backend
-             , Monad m
-             )
-             => EntityField record typ -> ReaderT backend m Text
-getFieldName rec = withCompatibleBackend $ do
-    conn <- ask
-    return $ connEscapeFieldName conn (fieldDB $ persistFieldDef rec)
 
 -- | useful for a backend to implement fieldName by adding escaping
 fieldDBName :: forall record typ. (PersistEntity record) => EntityField record typ -> FieldNameDB
@@ -137,14 +111,14 @@ instance BackendCompatible SqlBackend SqlReadBackend where
 instance BackendCompatible SqlBackend SqlWriteBackend where
     projectBackend = unSqlWriteBackend
 
-instance PersistStoreWrite SqlBackend where
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistStoreWrite (SqlTransaction SqlBackend m) where
     update _ [] = return ()
     update k upds = do
-        conn <- ask
+        conn <- askSqlBackend
         let wher = whereStmtForKey conn k
         let sql = T.concat
                 [ "UPDATE "
-                , connEscapeTableName conn (entityDef $ Just $ recordTypeFromKey k)
+                , connEscapeTableName conn (entityDef k)
                 , " SET "
                 , T.intercalate "," $ map (mkUpdateText conn) upds
                 , " WHERE "
@@ -154,66 +128,64 @@ instance PersistStoreWrite SqlBackend where
             map updatePersistValue upds `mappend` keyToValues k
 
     insert val = do
-        conn <- ask
+        conn <- askSqlBackend
         let esql = connInsertSql conn t vals
-        key <-
-            case esql of
-                ISRSingle sql -> withRawQuery sql vals $ do
-                    x <- CL.head
-                    case x of
-                        Just [PersistInt64 i] -> case keyFromValues [PersistInt64 i] of
-                            Left err -> error $ "SQL insert: keyFromValues: PersistInt64 " `mappend` show i `mappend` " " `mappend` unpack err
-                            Right k -> return k
-                        Nothing -> error $ "SQL insert did not return a result giving the generated ID"
-                        Just vals' -> case keyFromValues vals' of
-                            Left e -> error $ "Invalid result from a SQL insert, got: " ++ show vals' ++ ". Error was: " ++ unpack e
-                            Right k -> return k
+        case esql of
+            ISRSingle sql -> withRawQuery sql vals $ do
+                x <- CL.head
+                case x of
+                    Just [PersistInt64 i] -> case keyFromValues [PersistInt64 i] of
+                        Left err -> error $ "SQL insert: keyFromValues: PersistInt64 " `mappend` show i `mappend` " " `mappend` unpack err
+                        Right k -> return k
+                    Nothing -> error "SQL insert did not return a result giving the generated ID"
+                    Just vals' -> case keyFromValues vals' of
+                        Left e -> error $ "Invalid result from a SQL insert, got: " ++ show vals' ++ ". Error was: " ++ unpack e
+                        Right k -> return k
 
-                ISRInsertGet sql1 sql2 -> do
-                    rawExecute sql1 vals
-                    withRawQuery sql2 [] $ do
-                        mm <- CL.head
-                        let m = maybe
-                                  (Left $ "No results from ISRInsertGet: " `mappend` tshow (sql1, sql2))
-                                  Right mm
+            ISRInsertGet sql1 sql2 -> do
+                rawExecute sql1 vals
+                withRawQuery sql2 [] $ do
+                    mm <- CL.head
+                    let m = maybe
+                                (Left $ "No results from ISRInsertGet: " `mappend` tshow (sql1, sql2))
+                                Right mm
 
-                        -- TODO: figure out something better for MySQL
-                        let convert x =
-                                case x of
-                                    [PersistByteString i] -> case readInteger i of -- mssql
-                                                            Just (ret,"") -> [PersistInt64 $ fromIntegral ret]
-                                                            _ -> x
-                                    _ -> x
-                            -- Yes, it's just <|>. Older bases don't have the
-                            -- instance for Either.
-                            onLeft Left{} x = x
-                            onLeft x _ = x
+                    -- TODO: figure out something better for MySQL
+                    let convert x =
+                            case x of
+                                [PersistByteString i] -> case readInteger i of -- mssql
+                                                        Just (ret,"") -> [PersistInt64 $ fromIntegral ret]
+                                                        _ -> x
+                                _ -> x
+                        -- Yes, it's just <|>. Older bases don't have the
+                        -- instance for Either.
+                        onLeft Left{} x = x
+                        onLeft x _ = x
 
-                        case m >>= (\x -> keyFromValues x `onLeft` keyFromValues (convert x)) of
-                            Right k -> return k
-                            Left err -> throw $ "ISRInsertGet: keyFromValues failed: " `mappend` err
-                ISRManyKeys sql fs -> do
-                    rawExecute sql vals
-                    case entityPrimary t of
-                       Nothing -> error $ "ISRManyKeys is used when Primary is defined " ++ show sql
-                       Just pdef ->
-                            let pks = map fieldHaskell $ compositeFields pdef
-                                keyvals = map snd $ filter (\(a, _) -> let ret=isJust (find (== a) pks) in ret) $ zip (map fieldHaskell $ entityFields t) fs
-                            in  case keyFromValues keyvals of
-                                    Right k -> return k
-                                    Left e  -> error $ "ISRManyKeys: unexpected keyvals result: " `mappend` unpack e
+                    case m >>= (\x -> keyFromValues x `onLeft` keyFromValues (convert x)) of
+                        Right k -> return k
+                        Left err -> throw $ "ISRInsertGet: keyFromValues failed: " `mappend` err
+            ISRManyKeys sql fs -> do
+                rawExecute sql vals
+                case entityPrimary t of
+                    Nothing -> error $ "ISRManyKeys is used when Primary is defined " ++ show sql
+                    Just pdef ->
+                        let pks = map fieldHaskell $ compositeFields pdef
+                            keyvals = map snd $ filter (\(a, _) -> let ret=isJust (find (== a) pks) in ret) $ zip (map fieldHaskell $ entityFields t) fs
+                        in  case keyFromValues keyvals of
+                                Right k -> return k
+                                Left e  -> error $ "ISRManyKeys: unexpected keyvals result: " `mappend` unpack e
 
-        return key
       where
         tshow :: Show a => a -> Text
         tshow = T.pack . show
-        throw = liftIO . throwIO . userError . T.unpack
+        throw = persistThrow . userError . T.unpack
         t = entityDef $ Just val
         vals = mkInsertValues val
 
     insertMany [] = return []
     insertMany vals = do
-        conn <- ask
+        conn <- askSqlBackend
 
         case connInsertManySql conn of
             Nothing -> mapM insert vals
@@ -229,7 +201,7 @@ instance PersistStoreWrite SqlBackend where
       where
         t = entityDef vals0
         insertMany_' vals = do
-          conn <- ask
+          conn <- askSqlBackend
           let valss = map mkInsertValues vals
           let sql = T.concat
                   [ "INSERT INTO "
@@ -243,7 +215,7 @@ instance PersistStoreWrite SqlBackend where
           rawExecute sql (concat valss)
 
     replace k val = do
-        conn <- ask
+        conn <- askSqlBackend
         let t = entityDef $ Just val
         let wher = whereStmtForKey conn k
         let sql = T.concat
@@ -262,7 +234,7 @@ instance PersistStoreWrite SqlBackend where
     insertKey k v = insrepHelper "INSERT" [Entity k v]
 
     insertEntityMany es' = do
-        conn <- ask
+        conn <- askSqlBackend
         let entDef = entityDef $ map entityVal es'
         let columnNames = keyAndEntityColumnNames entDef conn
         runChunked (length columnNames) go es'
@@ -277,52 +249,53 @@ instance PersistStoreWrite SqlBackend where
 
     repsertMany [] = return ()
     repsertMany krsDups = do
-        conn <- ask
+        conn <- askSqlBackend
         let krs = nubBy ((==) `on` fst) (reverse krsDups)
         let rs = snd `fmap` krs
         let ent = entityDef rs
         let nr  = length krs
         let toVals (k,r)
                 = case entityPrimary ent of
-                    Nothing -> keyToValues k <> (mkInsertValues r)
+                    Nothing -> keyToValues k <> mkInsertValues r
                     Just _  -> mkInsertValues r
         case connRepsertManySql conn of
             (Just mkSql) -> rawExecute (mkSql ent nr) (concatMap toVals krs)
             Nothing -> mapM_ (uncurry repsert) krs
 
     delete k = do
-        conn <- ask
+        conn <- askSqlBackend
         rawExecute (sql conn) (keyToValues k)
       where
         wher conn = whereStmtForKey conn k
         sql conn = T.concat
             [ "DELETE FROM "
-            , connEscapeTableName conn (entityDef $ Just $ recordTypeFromKey k)
+            , connEscapeTableName conn (entityDef k)
             , " WHERE "
             , wher conn
             ]
-instance PersistStoreWrite SqlWriteBackend where
-    insert v = withBaseBackend $ insert v
-    insertMany vs = withBaseBackend $ insertMany vs
-    insertMany_ vs = withBaseBackend $ insertMany_ vs
-    insertEntityMany vs = withBaseBackend $ insertEntityMany vs
-    insertKey k v = withBaseBackend $ insertKey k v
-    repsert k v = withBaseBackend $ repsert k v
-    replace k v = withBaseBackend $ replace k v
-    delete k = withBaseBackend $ delete k
-    update k upds = withBaseBackend $ update k upds
-    repsertMany krs = withBaseBackend $ repsertMany krs
 
-instance PersistStoreRead SqlBackend where
-    get k = do
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistStoreWrite (SqlTransaction SqlWriteBackend m) where
+    insert v = projectSqlTransaction @SqlBackend $ insert v
+    insertMany vs = projectSqlTransaction @SqlBackend $ insertMany vs
+    insertMany_ vs = projectSqlTransaction @SqlBackend $ insertMany_ vs
+    insertEntityMany vs = projectSqlTransaction @SqlBackend $ insertEntityMany vs
+    insertKey k v = projectSqlTransaction @SqlBackend $ insertKey k v
+    repsert k v = projectSqlTransaction @SqlBackend $ repsert k v
+    replace k v = projectSqlTransaction @SqlBackend $ replace k v
+    delete k = projectSqlTransaction @SqlBackend $ delete k
+    update k upds = projectSqlTransaction @SqlBackend $ update k upds
+    repsertMany krs = projectSqlTransaction @SqlBackend $ repsertMany krs
+
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistStoreRead (SqlTransaction SqlBackend m) where
+    get k = do 
         mEs <- getMany [k]
         return $ Map.lookup k mEs
 
     -- inspired by Database.Persist.Sql.Orphan.PersistQuery.selectSourceRes
     getMany []      = return Map.empty
     getMany ks@(k:_)= do
-        conn <- ask
-        let t = entityDef . dummyFromKey $ k
+        conn <- askSqlBackend
+        let t = entityDef k
         let cols = commaSeparated . entityColumnNames t
         let wher = whereStmtForKeys conn ks
         let sql = T.concat
@@ -335,32 +308,27 @@ instance PersistStoreRead SqlBackend where
                 ]
         let parse vals
                 = case parseEntityValues t vals of
-                    Left s -> liftIO $ throwIO $ PersistMarshalError s
+                    Left s -> persistThrow $ PersistMarshalError s
                     Right row -> return row
         withRawQuery sql (Foldable.foldMap keyToValues ks) $ do
             es <- CL.mapM parse .| CL.consume
             return $ Map.fromList $ fmap (\e -> (entityKey e, entityVal e)) es
 
-instance PersistStoreRead SqlReadBackend where
-    get k = withBaseBackend $ get k
-    getMany ks = withBaseBackend $ getMany ks
-instance PersistStoreRead SqlWriteBackend where
-    get k = withBaseBackend $ get k
-    getMany ks = withBaseBackend $ getMany ks
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistStoreRead (SqlTransaction SqlReadBackend m) where
+    get k = projectSqlTransaction @SqlBackend $ get k
+    getMany ks = projectSqlTransaction @SqlBackend $ getMany ks
 
-dummyFromKey :: Key record -> Maybe record
-dummyFromKey = Just . recordTypeFromKey
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistStoreRead (SqlTransaction SqlWriteBackend m) where
+    get k = projectSqlTransaction @SqlBackend $ get k
+    getMany ks = projectSqlTransaction @SqlBackend $ getMany ks
 
-recordTypeFromKey :: Key record -> record
-recordTypeFromKey _ = error "dummyFromKey"
-
-insrepHelper :: (MonadIO m, PersistEntity val)
+insrepHelper :: (MonadPersistSql m, PersistEntity val, PersistRawSql m)
              => Text
              -> [Entity val]
-             -> ReaderT SqlBackend m ()
+             -> m ()
 insrepHelper _       []  = return ()
 insrepHelper command es = do
-    conn <- ask
+    conn <- askSqlBackend
     let columnNames = keyAndEntityColumnNames entDef conn
     rawExecute (sql conn columnNames) vals
   where
@@ -378,14 +346,14 @@ insrepHelper command es = do
     vals = Foldable.foldMap entityValues es
 
 runChunked
-    :: (Monad m)
+    :: (MonadPersistSql m)
     => Int
-    -> ([a] -> ReaderT SqlBackend m ())
+    -> ([a] -> m ())
     -> [a]
-    -> ReaderT SqlBackend m ()
+    -> m ()
 runChunked _ _ []     = return ()
 runChunked width m xs = do
-    conn <- ask
+    conn <- askSqlBackend
     case connMaxParams conn of
         Nothing -> m xs
         Just maxParams -> let chunkSize = maxParams `div` width in

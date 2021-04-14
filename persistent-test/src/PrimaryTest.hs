@@ -28,12 +28,12 @@ share [mkPersist persistSettings { mpsGeneric = False }, mkMigrate "migration"] 
 |]
 
 
-cleanDB :: (MonadIO m, PersistQuery backend, PersistEntityBackend Foo ~ backend) => ReaderT backend m ()
+cleanDB :: (PersistQueryWrite m, SqlBackend ~ BaseBackend (Backend m)) => m ()
 cleanDB = do
   deleteWhere ([] :: [Filter Foo])
   deleteWhere ([] :: [Filter Bar])
 
-specsWith :: (MonadIO m, MonadFail m) => RunDb SqlBackend m -> Spec
+specsWith :: (MonadUnliftIO m, MonadFail m) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "primary key reference" $ do
   it "insert a primary reference" $ runDb $ do
     kf  <- insert $ Foo "name"

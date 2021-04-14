@@ -21,12 +21,16 @@ Bar sql=bar_embed_order
     deriving Eq Show
 |]
 
-cleanDB :: Runner backend m => ReaderT backend m ()
+cleanDB :: (Runner (SqlTransaction backend m), Ord (BackendKey backend), Show (BackendKey backend)) => SqlTransaction backend m ()
 cleanDB = do
   deleteWhere ([] :: [Filter (FooGeneric backend)])
   deleteWhere ([] :: [Filter (BarGeneric backend)])
 
-specsWith :: Runner backend m => RunDb backend m -> Spec
+specsWith 
+    :: ( MonadUnliftIO m
+       , MonadFail m
+       , PersistStoreWrite (SqlTransaction backend m)
+       , Runner (SqlTransaction backend m), Show (BackendKey backend), Ord (BackendKey backend)) => RunDb backend m -> Spec
 specsWith db = describe "embedded entities" $ do
     it "preserves ordering" $ db $ do
         let foo = Foo [Bar "b" "u" "g"]

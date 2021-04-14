@@ -66,8 +66,9 @@ import Database.Persist.Types.Base
 -- Some advanced type system capabilities are used to make this process
 -- type-safe. Persistent users usually don't need to understand the class
 -- associated data and functions.
-class ( PersistField (Key record), ToJSON (Key record), FromJSON (Key record)
-      , Show (Key record), Read (Key record), Eq (Key record), Ord (Key record))
+class ( PersistField (Key record)
+      , Show (Key record), Eq (Key record), Ord (Key record)
+      )
   => PersistEntity record where
     -- | Persistent allows multiple different backends (databases).
     type PersistEntityBackend record
@@ -243,7 +244,7 @@ entityValues (Entity k record) =
 -- instance ToJSON (Entity User) where
 --     toJSON = keyValueEntityToJSON
 -- @
-keyValueEntityToJSON :: (PersistEntity record, ToJSON record)
+keyValueEntityToJSON :: (PersistEntity record, ToJSON record, ToJSON (Key record))
                      => Entity record -> Value
 keyValueEntityToJSON (Entity key value) = object
     [ "key" .= key
@@ -259,7 +260,7 @@ keyValueEntityToJSON (Entity key value) = object
 -- instance FromJSON (Entity User) where
 --     parseJSON = keyValueEntityFromJSON
 -- @
-keyValueEntityFromJSON :: (PersistEntity record, FromJSON record)
+keyValueEntityFromJSON :: (PersistEntity record, FromJSON record, FromJSON (Key record))
                        => Value -> Parser (Entity record)
 keyValueEntityFromJSON (Object o) = Entity
     <$> o .: "key"
@@ -275,7 +276,7 @@ keyValueEntityFromJSON _ = fail "keyValueEntityFromJSON: not an object"
 -- instance ToJSON (Entity User) where
 --     toJSON = entityIdToJSON
 -- @
-entityIdToJSON :: (PersistEntity record, ToJSON record) => Entity record -> Value
+entityIdToJSON :: (PersistEntity record, ToJSON record, ToJSON (Key record)) => Entity record -> Value
 entityIdToJSON (Entity key value) = case toJSON value of
         Object o -> Object $ HM.insert "id" (toJSON key) o
         x -> x
@@ -289,7 +290,7 @@ entityIdToJSON (Entity key value) = case toJSON value of
 -- instance FromJSON (Entity User) where
 --     parseJSON = entityIdFromJSON
 -- @
-entityIdFromJSON :: (PersistEntity record, FromJSON record) => Value -> Parser (Entity record)
+entityIdFromJSON :: (PersistEntity record, FromJSON record, FromJSON (Key record)) => Value -> Parser (Entity record)
 entityIdFromJSON = withObject "entityIdFromJSON" $ \o -> do
     val <- parseJSON (Object o)
     k <- case keyFromRecordM of
@@ -306,7 +307,7 @@ instance (PersistEntity record, PersistField record, PersistField (Key record))
         _ -> error $ T.unpack $ errMsg "expected PersistMap"
 
     fromPersistValue (PersistMap alist) = case after of
-        [] -> Left $ errMsg $ "did not find " `Data.Monoid.mappend` idField `mappend` " field"
+        [] -> Left $ errMsg $ "did not find " `mappend` idField `mappend` " field"
         ("_id", kv):afterRest ->
             fromPersistValue (PersistMap (before ++ afterRest)) >>= \record ->
                 keyFromValues [kv] >>= \k ->

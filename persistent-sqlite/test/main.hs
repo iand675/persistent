@@ -51,7 +51,6 @@ import Control.Exception (handle, IOException, throwIO)
 import Control.Monad.Catch (catch)
 import Control.Monad.IO.Class (liftIO)
 import Control.Monad.Reader (MonadReader)
-import Control.Monad.Trans.Resource (MonadResource)
 import qualified Data.ByteString as BS
 import Data.Conduit ((.|), runConduit)
 import qualified Data.Conduit.List as CL
@@ -332,7 +331,7 @@ main = do
         return ()
 
 validateForeignKeys
-    :: (MonadResource m, MonadReader env m, BackendCompatible SqlBackend env)
+    :: (MonadReader env m, BackendCompatible SqlBackend env)
     => m ()
 validateForeignKeys = do
     violations <- map (T.pack . show) <$> runConduit (checkForeignKeys .| CL.consume)

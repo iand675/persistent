@@ -14,11 +14,11 @@ share [mkPersist persistSettings { mpsGeneric = False }, mkMigrate "migration"] 
       deriving Eq Show
 |]
 
-cleanDB :: (MonadIO m, PersistQuery backend, PersistEntityBackend Fo ~ backend) => ReaderT backend m ()
+cleanDB :: (PersistQueryWrite m, BaseBackend (Backend m) ~ SqlBackend) => m ()
 cleanDB = do
   deleteWhere ([] :: [Filter Fo])
 
-specsWith :: Runner SqlBackend m => RunDb SqlBackend m -> Spec
+specsWith :: (MonadUnliftIO m, Runner (SqlTransaction SqlBackend m)) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "custom primary key" $ do
   it "getBy" $ runDb $ do
     let b = 5

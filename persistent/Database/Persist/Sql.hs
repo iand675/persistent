@@ -24,11 +24,9 @@ module Database.Persist.Sql
     ) where
 
 import Control.Monad.IO.Class
-import Control.Monad.Trans.Reader (ReaderT, ask)
-
 import Database.Persist
 import Database.Persist.Sql.Types
-import Database.Persist.Sql.Types.Internal (SqlBackend(..), IsolationLevel (..))
+import Database.Persist.Sql.Types.Internal
 import Database.Persist.Sql.Class
 import Database.Persist.Sql.Run hiding (rawAcquireSqlConn, rawRunSqlPool)
 import Database.Persist.Sql.Raw
@@ -44,37 +42,37 @@ import Database.Persist.Sql.Orphan.PersistUnique ()
 -- (which brackets its provided action with a transaction begin/commit pair).
 --
 -- @since 1.2.0
-transactionSave :: MonadIO m => ReaderT SqlBackend m ()
+transactionSave :: (MonadIO m, BackendCompatible SqlBackend backend, PersistCore backend) => SqlTransaction backend m ()
 transactionSave = do
-    conn <- ask
+    conn <- askSqlBackend
     let getter = getStmtConn conn
-    liftIO $ connCommit conn getter >> connBegin conn getter Nothing
+    SqlTransaction $ liftIO $ connCommit conn getter >> connBegin conn getter Nothing
 
 -- | Commit the current transaction and begin a new one with the specified isolation level.
 --
 -- @since 2.9.0
-transactionSaveWithIsolation :: MonadIO m => IsolationLevel -> ReaderT SqlBackend m ()
+transactionSaveWithIsolation :: (MonadIO m, BackendCompatible SqlBackend backend, PersistCore backend) => IsolationLevel -> SqlTransaction backend m ()
 transactionSaveWithIsolation isolation = do
-    conn <- ask
+    conn <- askSqlBackend
     let getter = getStmtConn conn
-    liftIO $ connCommit conn getter >> connBegin conn getter (Just isolation)
+    SqlTransaction $ liftIO $ connCommit conn getter >> connBegin conn getter (Just isolation)
 
 -- | Roll back the current transaction and begin a new one.
 -- This rolls back to the state of the last call to 'transactionSave' or the enclosing
 -- 'runSqlConn' call.
 --
 -- @since 1.2.0
-transactionUndo :: MonadIO m => ReaderT SqlBackend m ()
+transactionUndo :: (MonadIO m, BackendCompatible SqlBackend backend, PersistCore backend) => SqlTransaction backend m ()
 transactionUndo = do
-    conn <- ask
+    conn <- askSqlBackend
     let getter = getStmtConn conn
-    liftIO $ connRollback conn getter >> connBegin conn getter Nothing
+    SqlTransaction $ liftIO $ connRollback conn getter >> connBegin conn getter Nothing
 
 -- | Roll back the current transaction and begin a new one with the specified isolation level.
 --
 -- @since 2.9.0
-transactionUndoWithIsolation :: MonadIO m => IsolationLevel -> ReaderT SqlBackend m ()
+transactionUndoWithIsolation :: (MonadIO m, BackendCompatible SqlBackend backend, PersistCore backend) => IsolationLevel -> SqlTransaction backend m ()
 transactionUndoWithIsolation isolation = do
-    conn <- ask
+    conn <- askSqlBackend
     let getter = getStmtConn conn
-    liftIO $ connRollback conn getter >> connBegin conn getter (Just isolation)
+    SqlTransaction $ liftIO $ connRollback conn getter >> connBegin conn getter (Just isolation)

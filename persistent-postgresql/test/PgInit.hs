@@ -37,7 +37,7 @@ import Init
     , truncateToMicro, arbText, liftA2, GenerateKey(..)
     , (@/=), (@==), (==@), MonadFail
     , assertNotEqual, assertNotEmpty, assertEmpty, asIO
-    , isTravis, RunDb
+    , isCI, RunDb
     )
 
 -- re-exports
@@ -102,7 +102,7 @@ data RunConnType =
 
 runConnInternal :: MonadUnliftIO m => RunConnType -> SqlPersistT (LoggingT m) t -> m t
 runConnInternal connType f = do
-  travis <- liftIO isTravis
+  travis <- liftIO isCI
   let debugPrint = not travis && _debugOn
       printDebug = if debugPrint then print . fromLogStr else void . return
       poolSize = 1

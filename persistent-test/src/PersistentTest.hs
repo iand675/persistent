@@ -31,6 +31,8 @@ import Init
 import PersistentTestModels
 import PersistTestPetType
 import PersistTestPetCollarType
+import Database.Persist.Class.PersistQuery (PersistQuerySelect, PersistQueryAcquireRead)
+import Database.Persist.Class.PersistStore (PersistBackend)
 
 catchPersistException :: (MonadUnliftIO m, MonadFail m) => m a -> b -> m b
 catchPersistException action errValue = do
@@ -40,7 +42,7 @@ catchPersistException action errValue = do
     return  res
 
 filterOrSpecs
-    :: forall m backend. Runner backend m
+    :: forall m backend. (Runner m, PersistStoreWrite (SqlTransaction backend m), PersistBackend backend, PersistQueryRead (SqlTransaction backend m), PersistQueryAcquireRead (SqlTransaction backend m), BackendCompatible SqlBackend backend)
     => RunDb backend m
     -> Spec
 filterOrSpecs runDb = describe "FilterOr" $ do
@@ -48,7 +50,7 @@ filterOrSpecs runDb = describe "FilterOr" $ do
                 let p = Person "z" 1 Nothing
                 insert_ p
                 ps <- selectList [FilterOr []] [Desc PersonAge]
-                assertEmpty ps
+                rerunnableIO $ assertEmpty ps
             it "||. []" $ runDb $ do
                 let p = Person "z" 1 Nothing
                 insert_ p
@@ -56,7 +58,7 @@ filterOrSpecs runDb = describe "FilterOr" $ do
                 c @== (1::Int)
 
 -- Test proper polymorphism
-_polymorphic :: (MonadFail m, MonadIO m, PersistQuery backend, BaseBackend backend ~ PersistEntityBackend Pet) => ReaderT backend m ()
+_polymorphic :: (PersistBackend (Backend m), MonadFail m, PersistQuerySelect m, PersistStoreWrite m) => m ()
 _polymorphic = do
     ((Entity id' _):_) <- selectList [] [LimitTo 1]
     _ <- selectList [PetOwnerId ==. id'] []
@@ -74,7 +76,7 @@ type Getting r s t a b = (a -> Constant r b) -> s -> Constant r t
 view :: s -> Getting a s t a b -> a
 view s l = getConstant (l Constant s)
 
-specsWith :: forall backend m. Runner backend m => RunDb backend m -> Spec
+specsWith :: forall backend m. (Runner (SqlTransaction backend m), PersistBackend backend, PersistQueryAcquireRead (SqlTransaction backend m), BackendCompatible SqlBackend backend, MonadUnliftIO m, PersistCore (BackendKey backend), Read (BackendKey backend), ToJSON (BackendKey backend), FromJSON (BackendKey backend)) => RunDb backend m -> Spec
 specsWith runDb = describe "persistent" $ do
   it "fieldLens" $ do
       let michael = Entity undefined $ Person "Michael" 28 Nothing :: Entity Person
@@ -423,13 +425,13 @@ specsWith runDb = describe "persistent" $ do
           p3 = Person "selectSource3" 3 Nothing
       [k1,k2,k3] <- insertMany [p1, p2, p3]
 
-      ps1 <- runConduitRes $ selectSource [] [Desc PersonAge] .| await
+      ps1 <- runConduit $ selectSource [] [Desc PersonAge] .| await
       ps1 @== Just (Entity k3 p3)
 
-      ps2 <- runConduitRes $ selectSource [PersonAge <. 3] [Asc PersonAge] .| CL.consume
+      ps2 <- runConduit $ selectSource [PersonAge <. 3] [Asc PersonAge] .| CL.consume
       ps2 @== [Entity k1 p1, Entity k2 p2]
 
-      runConduitRes $ selectSource [] [Desc PersonAge] .| do
+      runConduit $ selectSource [] [Desc PersonAge] .| do
           e1 <- await
           e1 @== Just (Entity k3 p3)
 
@@ -457,13 +459,13 @@ specsWith runDb = describe "persistent" $ do
           p3 = Person "selectKeys3" 3 Nothing
       [k1,k2,k3] <- insertMany [p1, p2, p3]
 
-      ps1 <- runConduitRes $ selectKeys [] [Desc PersonAge] .| await
+      ps1 <- runConduit $ selectKeys [] [Desc PersonAge] .| await
       ps1 @== Just k3
 
-      ps2 <- runConduitRes $ selectKeys [PersonAge <. 3] [Asc PersonAge] .| CL.consume
+      ps2 <- runConduit $ selectKeys [PersonAge <. 3] [Asc PersonAge] .| CL.consume
       ps2 @== [k1, k2]
 
-      runConduitRes $ selectKeys [] [Desc PersonAge] .| do
+      runConduit $ selectKeys [] [Desc PersonAge] .| do
           e1 <- await
           e1 @== Just k3
 
@@ -478,8 +480,8 @@ specsWith runDb = describe "persistent" $ do
 
   it "insertMany_ with no arguments" $ runDb $ do
     _ <- insertMany_ ([] :: [PersonGeneric backend])
-    rows <- (count ([] :: [Filter (PersonGeneric backend)]) :: ReaderT backend m Int)
-    rows @== 0
+    rows <- count ([] :: [Filter (PersonGeneric backend)])
+    rows @== (0 :: Int)
     _ <- insertMany ([] :: [PersonGeneric backend])
     rows2 <- count ([] :: [Filter (PersonGeneric backend)])
     rows2 @== 0

@@ -9,6 +9,7 @@ import Text.Blaze.Html
 import Text.Blaze.Html.Renderer.Text
 
 import Init
+import Database.Persist.Class.PersistStore (PersistBackend)
 
 -- Test lower case names
 share [mkPersist persistSettings { mpsGeneric = True }, mkMigrate "htmlMigrate"] [persistLowerCase|
@@ -17,14 +18,15 @@ HtmlTable
     deriving
 |]
 
-cleanDB :: Runner backend m => ReaderT backend m ()
+cleanDB :: (Runner m, PersistQueryWrite (SqlTransaction backend m), PersistBackend backend) => SqlTransaction backend m ()
 cleanDB = do
   deleteWhere ([] :: [Filter (HtmlTableGeneric backend)])
 
+
 specsWith
-    :: Runner backend m
+    :: (MonadUnliftIO m, Runner (SqlTransaction backend m), Show (BackendKey backend), Ord (BackendKey backend))
     => RunDb backend m
-    -> Maybe (ReaderT backend m a)
+    -> Maybe (SqlTransaction backend m a)
     -> Spec
 specsWith runConn mmigrate = describe "html" $ do
     it "works" $ asIO $ runConn $ do
@@ -32,11 +34,11 @@ specsWith runConn mmigrate = describe "html" $ do
         -- Ensure reading the data from the database works...
         sequence_ mmigrate
 
-        sequence_ $ replicate 1000 $ do
-            x <- liftIO randomValue
+        replicateM_ 1000 $ do
+            x <- rerunnableIO randomValue
             key <- insert $ HtmlTable x
             Just htmlTableY <- get key
-            liftIO $ do
+            rerunnableIO $ do
                 renderHtml x @?= renderHtml (htmlTableHtml htmlTableY)
 
 randomValue :: IO Html
@@ -52,4 +54,4 @@ randomValue =
 randomIOs :: Random a => IO [a]
 randomIOs = do
     len <- randomRIO (0, 20)
-    sequence $ replicate len randomIO
+    replicateM len randomIO

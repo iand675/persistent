@@ -11,7 +11,9 @@ share [mkPersist sqlSettings { mpsGeneric = True },  mkMigrate "customFieldMigra
     deriving Show Eq
 |]
 
-specsWith :: Runner backend m => RunDb backend m -> Spec
+specsWith 
+  :: (MonadUnliftIO m
+     , Runner (SqlTransaction backend m), Show (BackendKey backend), Ord (BackendKey backend)) => RunDb backend m -> Spec
 specsWith runDB = describe "Custom persist field" $ do
   it "should read what it wrote" $ runDB $ do
     let originalBlogPost = BlogPost "article"

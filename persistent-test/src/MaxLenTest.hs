@@ -24,7 +24,7 @@ share [mkPersist sqlSettings { mpsGeneric = True },  mkMigrate "maxlenMigrate"] 
     deriving Show Eq
 |]
 
-specsWith :: Runner backend m => RunDb backend m -> Spec
+specsWith :: (MonadUnliftIO m, Ord (BackendKey backend), Show (BackendKey backend)) => Runner (SqlTransaction backend m) => RunDb backend m -> Spec
 specsWith runDb = describe "Maximum length attribute" $ do
   it "truncates values that are too long" $ runDb $ do
     let t1  = MaxLen a a  a a  a a
@@ -38,8 +38,9 @@ specsWith runDb = describe "Maximum length attribute" $ do
     t2k <- insert t2
     Just t1v <- get t1k
     Just t2v <- get t2k
-    liftIO $ do t1v @?= t1
-                if t2v == t2
-                  then t2v @?= t2 -- FIXME: why u no truncate?
-                  else t2v @?= t2'
+    rerunnableIO $ do 
+        t1v @?= t1
+        if t2v == t2
+        then t2v @?= t2 -- FIXME: why u no truncate?
+        else t2v @?= t2'
 

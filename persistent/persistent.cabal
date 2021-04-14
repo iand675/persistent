@@ -76,6 +76,7 @@ library
                      Database.Persist.Class.PersistStore
 
     other-modules:   Database.Persist.Types.Base
+                     Database.Persist.Internal.MonadPersist
 
                      Database.Persist.Sql.Migration
                      Database.Persist.Sql.Internal

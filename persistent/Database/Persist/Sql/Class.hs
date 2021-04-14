@@ -61,7 +61,7 @@ instance
     RawSql (Key a) where
     rawSqlCols _ key         = (length $ keyToValues key, [])
     rawSqlColCountReason key = "The primary key is composed of "
-                               ++ (show $ length $ keyToValues key)
+                               ++ show (length $ keyToValues key)
                                ++ " columns"
     rawSqlProcessRow         = keyFromValues
 
@@ -70,8 +70,7 @@ instance
     RawSql (Entity record) where
     rawSqlCols escape _ent = (length sqlFields, [intercalate ", " sqlFields])
         where
-          sqlFields = map (((name <> ".") <>) . escapeWith escape)
-              $ map fieldDB
+          sqlFields = map (((name <> ".") <>) . escapeWith escape . fieldDB)
               -- Hacky for a composite key because
               -- it selects the same field multiple times
               $ entityKeyFields entDef ++ entityFields entDef
@@ -1251,3 +1250,4 @@ instance PersistFieldSql OverflowNatural where
 -- An embedded Entity
 instance (PersistField record, PersistEntity record) => PersistFieldSql (Entity record) where
     sqlType _ = SqlString
+

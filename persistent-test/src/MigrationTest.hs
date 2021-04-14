@@ -36,20 +36,20 @@ Source1 sql=source
     field4 Target1Id
 |]
 
-specsWith :: (MonadUnliftIO m) => RunDb SqlBackend m -> Spec
+specsWith :: MonadUnliftIO m => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "Migration" $ do
     it "is idempotent" $ runDb $ do
       again <- getMigration migrationMigrate
-      liftIO $ again @?= []
+      rerunnableIO $ again @?= []
     it "really is idempotent" $ runDb $ do
       void $ runMigrationSilent migrationMigrate
       void $ runMigrationSilent migrationMigrate
       again <- getMigration migrationMigrate
-      liftIO $ again @?= []
+      rerunnableIO $ again @?= []
     it "can add an extra column" $ runDb $ do
       -- Failing test case for #735.  Foreign-key checking, switched on in
       -- version 2.6.1, caused persistent-sqlite to generate a `references`
       -- constraint in a *temporary* table during migration, which fails.
       void $ runMigrationSilent migrationAddCol
       again <- getMigration migrationAddCol
-      liftIO $ again @?= []
+      rerunnableIO $ again @?= []

@@ -22,12 +22,12 @@ share [mkPersist persistSettings { mpsGeneric = False }, mkMigrate "migration"] 
     deriving Show
 |]
 
-cleanDB :: (MonadIO m, PersistQuery backend, PersistEntityBackend Tweet ~ backend) => ReaderT backend m ()
+cleanDB :: (MonadUnliftIO m, MonadPersistSql m, PersistQuery m, PersistEntityBackend Tweet ~ backend) => SqlTransaction backend m ()
 cleanDB = do
   deleteWhere ([] :: [Filter Tweet])
   deleteWhere ([] :: [Filter TweetUrl])
 
-specsWith :: (MonadFail m, MonadIO m) => RunDb SqlBackend m -> Spec
+specsWith :: (MonadFail m, MonadUnliftIO m) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "custom primary key reference" $ do
   let tweet = Tweet {tweetTweetId = 1, tweetStatusText = "Hello!"}
 

@@ -21,9 +21,9 @@ EquivalentType2 sql=equivalent_types
     deriving Eq Show
 |]
 
-specsWith :: Runner SqlBackend m => RunDb SqlBackend m -> Spec
+specsWith :: MonadUnliftIO m => Runner (SqlTransaction SqlBackend m) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "doesn't migrate equivalent types" $ do
     it "works" $ runDb $ do
         _ <- runMigrationSilent migrateAll1
         xs <- getMigration migrateAll2
-        liftIO $ xs @?= []
+        rerunnableIO $ xs @?= []

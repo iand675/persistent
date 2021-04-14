@@ -25,13 +25,13 @@ TableAnExtremelyFantasticallySuperLongNameChild
     columnAnExtremelyFantasticallySuperLongNameParentId TableAnExtremelyFantasticallySuperLongNameParentId
 |]
 
-specsWith :: (MonadIO m) => RunDb SqlBackend m -> Spec
+specsWith :: MonadUnliftIO m => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "Long identifiers" $ do
     -- See 'refName' in Postgresql.hs for why these tests are necessary.
     it "migrating is idempotent" $ runDb $ do
       again <- getMigration migration
-      liftIO $ again @?= []
+      rerunnableIO $ again @?= []
     it "migrating really is idempotent" $ runDb $ do
       runMigration migration
       again <- getMigration migration
-      liftIO $ again @?= []
+      rerunnableIO $ again @?= []

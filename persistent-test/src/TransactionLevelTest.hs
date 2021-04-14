@@ -14,7 +14,7 @@ share [mkPersist sqlSettings, mkMigrate "migration"] [persistUpperCase|
 
 |]
 
-specsWith :: (MonadIO m, MonadFail m) => RunDb SqlBackend m -> Spec
+specsWith :: (MonadUnliftIO m, MonadFail m) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "IsolationLevel" $ do
   let item = Wombat "uno"
       isolationLevels = [minBound..maxBound]

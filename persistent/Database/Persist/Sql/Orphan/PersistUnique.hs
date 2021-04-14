@@ -1,12 +1,12 @@
 {-# LANGUAGE ExplicitForAll  #-}
 {-# OPTIONS_GHC -fno-warn-orphans  #-}
+{-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE UndecidableInstances #-}
+{-# LANGUAGE TypeApplications #-}
 module Database.Persist.Sql.Orphan.PersistUnique
   ()
   where
 
-import Control.Exception (throwIO)
-import Control.Monad.IO.Class (liftIO)
-import Control.Monad.Trans.Reader (ask)
 import qualified Data.Conduit.List as CL
 import Data.Function (on)
 import Data.List (nubBy)
@@ -21,10 +21,13 @@ import Database.Persist.Sql.Types.Internal
 import Database.Persist.Sql.Raw
 import Database.Persist.Sql.Orphan.PersistStore (withRawQuery)
 import Database.Persist.Sql.Util (dbColumns, parseEntityValues, updatePersistValue, mkUpdateText')
+import Database.Persist.Class.PersistStore
+import Database.Persist.Sql.Types
+import Control.Monad.IO.Unlift
 
-instance PersistUniqueWrite SqlBackend where
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistUniqueWrite (SqlTransaction SqlBackend m) where
     upsertBy uniqueKey record updates = do
-      conn <- ask
+      conn <- askSqlBackend
       let refCol n = T.concat [connEscapeTableName conn t, ".", n]
       let mkUpdateText = mkUpdateText' (connEscapeFieldName conn) refCol
       case connUpsertSql conn of
@@ -45,7 +48,7 @@ instance PersistUniqueWrite SqlBackend where
           unqs uniqueKey' = concatMap persistUniqueToValues [uniqueKey']
 
     deleteBy uniq = do
-        conn <- ask
+        conn <- askSqlBackend
         let sql' = sql conn
             vals = persistUniqueToValues uniq
         rawExecute sql' vals
@@ -72,19 +75,19 @@ instance PersistUniqueWrite SqlBackend where
             let ent = entityDef rs
             let nr  = length rs
             let toVals r = map toPersistValue $ toPersistFields r
-            conn <- ask
+            conn <- askSqlBackend
             case connPutManySql conn of
                 (Just mkSql) -> rawExecute (mkSql ent nr) (concatMap toVals rs)
                 Nothing -> defaultPutMany rs
 
-instance PersistUniqueWrite SqlWriteBackend where
-    deleteBy uniq = withBaseBackend $ deleteBy uniq
-    upsert rs us = withBaseBackend $ upsert rs us
-    putMany rs = withBaseBackend $ putMany rs
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistUniqueWrite (SqlTransaction SqlWriteBackend m) where
+    deleteBy uniq = projectSqlTransaction @SqlBackend $ deleteBy uniq
+    upsert rs us = projectSqlTransaction @SqlBackend $ upsert rs us
+    putMany rs = projectSqlTransaction @SqlBackend $ putMany rs
 
-instance PersistUniqueRead SqlBackend where
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistUniqueRead (SqlTransaction SqlBackend m) where
     getBy uniq = do
-        conn <- ask
+        conn <- askSqlBackend
         let sql =
                 T.concat
                     [ "SELECT "
@@ -102,7 +105,7 @@ instance PersistUniqueRead SqlBackend where
                    Just vals ->
                        case parseEntityValues t vals of
                            Left err ->
-                               liftIO $ throwIO $ PersistMarshalError err
+                               persistThrow $ PersistMarshalError err
                            Right r -> return $ Just r
       where
         sqlClause conn =
@@ -111,11 +114,11 @@ instance PersistUniqueRead SqlBackend where
         t = entityDef $ dummyFromUnique uniq
         toFieldNames' = map snd . persistUniqueToFieldNames
 
-instance PersistUniqueRead SqlReadBackend where
-    getBy uniq = withBaseBackend $ getBy uniq
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistUniqueRead (SqlTransaction SqlReadBackend m) where
+    getBy uniq = projectSqlTransaction @SqlBackend $ getBy uniq
 
-instance PersistUniqueRead SqlWriteBackend where
-    getBy uniq = withBaseBackend $ getBy uniq
+instance (MonadUnliftIO m, MonadPersistResource (SqlTransaction SqlBackend m)) => PersistUniqueRead (SqlTransaction SqlWriteBackend m) where
+    getBy uniq = projectSqlTransaction @SqlBackend $ getBy uniq
 
 dummyFromUnique :: Unique v -> Maybe v
 dummyFromUnique _ = Nothing

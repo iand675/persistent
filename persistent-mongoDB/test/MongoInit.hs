@@ -47,7 +47,6 @@ import Init
     , truncateToMicro, arbText, liftA2, GenerateKey(..)
     , (@/=), (@==), (==@)
     , assertNotEqual, assertNotEmpty, assertEmpty, asIO
-    , isTravis
     )
 
 -- re-exports

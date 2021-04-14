@@ -9,6 +9,7 @@ import Data.Maybe (isJust)
 
 import Database.Persist.TH (mkDeleteCascade)
 import Init
+import Database.Persist.Class.PersistQuery (PersistQuerySelect)
 
 
 -- mpsGeneric = False is due to a bug or at least lack of a feature in mkKeyTypeDec TH.hs
@@ -50,7 +51,7 @@ share [mkPersist persistSettings { mpsGeneric = False }, mkMigrate "compositeMig
     deriving Eq Show
 |]
 
-cleanDB :: (PersistQuery backend, PersistEntityBackend TestChild ~ backend, MonadIO m) => ReaderT backend m ()
+cleanDB :: (PersistQuery (SqlTransaction backend m), PersistEntityBackend TestChild ~ backend, MonadIO m) => SqlTransaction backend m ()
 cleanDB = do
   deleteWhere ([] :: [Filter TestChild])
   deleteWhere ([] :: [Filter TestParent])
@@ -58,7 +59,7 @@ cleanDB = do
   deleteWhere ([] :: [Filter Citizen])
   deleteWhere ([] :: [Filter Address])
 
-specsWith :: (MonadIO m, MonadFail m) => RunDb SqlBackend m -> Spec
+specsWith :: (MonadUnliftIO m, MonadFail m, PersistQuerySelect (SqlTransaction SqlBackend m)) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "composite" $
   describe "primary keys" $ do
 

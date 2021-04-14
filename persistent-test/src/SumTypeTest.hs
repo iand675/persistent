@@ -7,6 +7,8 @@ import qualified Data.Text as T
 
 import Database.Persist.TH
 import Init
+import Control.Monad.Trans.Resource (ResourceT)
+import Database.Persist.Class.PersistStore (PersistBackend)
 
 share [mkPersist persistSettings { mpsGeneric = True }, mkMigrate "sumTypeMigrate"] [persistLowerCase|
 Bicycle
@@ -27,12 +29,13 @@ deriving instance Eq (BackendKey backend) => Eq (VehicleGeneric backend)
 
 specsWith
     ::
-    ( PersistQueryWrite backend
+    ( PersistQueryWrite (SqlTransaction backend m)
     , BaseBackend backend ~ backend
+    , PersistBackend backend
     , MonadIO m, MonadFail m
     )
     => RunDb backend m
-    -> Maybe (ReaderT backend m a)
+    -> Maybe (SqlTransaction backend m a)
     -- ^ Optional migrations for SQL backends
     -> Spec
 specsWith runDb mmigrate = describe "sum types" $
@@ -47,10 +50,10 @@ specsWith runDb mmigrate = describe "sum types" $
         vb1 <- insert $ VehicleBicycleSum bike1
 
         x1 <- get vc1
-        liftIO $ x1 @?= Just (VehicleCarSum car1)
+        rerunnableIO $ x1 @?= Just (VehicleCarSum car1)
 
         x2 <- get vc2
-        liftIO $ x2 @?= Just (VehicleCarSum car2)
+        rerunnableIO $ x2 @?= Just (VehicleCarSum car2)
 
         x3 <- get vb1
-        liftIO $ x3 @?= Just (VehicleBicycleSum bike1)
+        rerunnableIO $ x3 @?= Just (VehicleBicycleSum bike1)

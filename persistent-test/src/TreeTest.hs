@@ -23,12 +23,11 @@ share
 
 
 cleanDB
-    :: (PersistQuery backend, PersistEntityBackend Tree ~ backend, MonadIO m)
-    => ReaderT backend m ()
+    :: (PersistQueryWrite m, BaseBackend (Backend m) ~ SqlBackend) => m ()
 cleanDB = do
   deleteWhere ([] :: [Filter Tree])
 
-specsWith :: (MonadIO m, MonadFail m) => RunDb SqlBackend m -> Spec
+specsWith :: (MonadUnliftIO m, MonadFail m) => RunDb SqlBackend m -> Spec
 specsWith runDb = describe "tree" $ do
     it "Tree relationships" $ runDb $ do
         kgp@(TreeKey gpt) <- insert $ Tree "grandpa" Nothing

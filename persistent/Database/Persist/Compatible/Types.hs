@@ -15,7 +15,6 @@ module Database.Persist.Compatible.Types
 import Data.Aeson
 import Database.Persist.Class
 import Database.Persist.Sql.Class
-import Control.Monad.Trans.Reader (withReaderT)
 
 
 -- | A newtype wrapper for compatible backends, mainly useful for @DerivingVia@.
@@ -87,6 +86,8 @@ instance (BackendCompatible b s, PersistCore b) => PersistCore (Compatible b s) 
     -- @'BackendKey' 'SqlBackend'@) for all their logic.
     newtype BackendKey (Compatible b s) = CompatibleKey { unCompatibleKey :: BackendKey b }
 
+
+{-
 instance (HasPersistBackend b, BackendCompatible b s, PersistStoreRead b) => PersistStoreRead (Compatible b s) where
     get = withReaderT (projectBackend @b @s . unCompatible) . get
     getMany = withReaderT (projectBackend @b @s . unCompatible) . getMany
@@ -125,6 +126,7 @@ instance (HasPersistBackend b, BackendCompatible b s, PersistUniqueWrite b) => P
     upsert rec = withReaderT (projectBackend @b @s . unCompatible) . upsert rec
     upsertBy uniq rec = withReaderT (projectBackend @b @s . unCompatible) . upsertBy uniq rec
     putMany = withReaderT (projectBackend @b @s . unCompatible) . putMany
+-}
 
 deriving via (BackendKey b) instance (BackendCompatible b s, Show (BackendKey b)) => Show (BackendKey (Compatible b s))
 deriving via (BackendKey b) instance (BackendCompatible b s, Read (BackendKey b)) => Read (BackendKey (Compatible b s))

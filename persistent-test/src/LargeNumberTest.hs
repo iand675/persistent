@@ -16,11 +16,11 @@ share [mkPersist sqlSettings { mpsGeneric = True },  mkMigrate "numberMigrate"] 
 |]
 
 cleanDB
-    :: Runner backend m => ReaderT backend m ()
+    :: (PersistQueryWrite m, PersistCore (BaseBackend (Backend m)), PersistField (BackendKey (BaseBackend (Backend m))), Show (BackendKey (BaseBackend (Backend m))), Ord (BackendKey (BaseBackend (Backend m)))) => m ()
 cleanDB = do
   deleteWhere ([] :: [Filter (NumberGeneric backend)])
 
-specsWith :: Runner backend m => RunDb backend m -> Spec
+specsWith :: (Runner (SqlTransaction backend m), Show (BackendKey backend), Ord (BackendKey backend)) => RunDb backend m -> Spec
 specsWith runDb = describe "Large Numbers" $ do
   it "preserves their values in the database" $ runDb $ do
       let go x = do

@@ -1,5 +1,4 @@
 {-# LANGUAGE DataKinds #-}
-{-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeOperators #-}
 
 module Database.Persist.Class.PersistUnique
@@ -25,9 +24,6 @@ module Database.Persist.Class.PersistUnique
   )
   where
 
-import Control.Monad (liftM)
-import Control.Monad.IO.Class (MonadIO)
-import Control.Monad.Trans.Reader (ReaderT)
 import Data.Function (on)
 import Data.List ((\\), deleteFirstsBy)
 import Data.List.NonEmpty (NonEmpty(..))
@@ -55,8 +51,8 @@ import Database.Persist.Class.PersistEntity
 -- you must manually place a unique index on a field to have a uniqueness
 -- constraint.
 --
-class (PersistCore backend, PersistStoreRead backend) =>
-      PersistUniqueRead backend  where
+class (PersistCore (Backend m), PersistStoreRead m) =>
+      PersistUniqueRead m where
     -- | Get a record by unique key, if available. Returns also the identifier.
     --
     -- === __Example usage__
@@ -76,8 +72,8 @@ class (PersistCore backend, PersistStoreRead backend) =>
     -- > |  1 | SPJ  |  40 |
     -- > +----+------+-----+
     getBy
-        :: forall record m. (MonadIO m, PersistRecordBackend record backend)
-        => Unique record -> ReaderT backend m (Maybe (Entity record))
+        :: (PersistRecordBackend record m)
+        => Unique record -> m (Maybe (Entity record))
 
 -- | Some functions in this module ('insertUnique', 'insertBy', and
 -- 'replaceUnique') first query the unique indexes to check for
@@ -88,8 +84,8 @@ class (PersistCore backend, PersistStoreRead backend) =>
 --  determing the column of failure;
 --
 --  * an exception will automatically abort the current SQL transaction.
-class (PersistUniqueRead backend, PersistStoreWrite backend) =>
-      PersistUniqueWrite backend  where
+class (PersistUniqueRead m, PersistStoreWrite m) =>
+      PersistUniqueWrite m where
     -- | Delete a specific record by unique key. Does nothing if no record
     -- matches.
     --
@@ -108,8 +104,8 @@ class (PersistUniqueRead backend, PersistStoreWrite backend) =>
     -- > |2    |Simon |41   |
     -- > +-----+------+-----+
     deleteBy
-        :: forall record m. (MonadIO m, PersistRecordBackend record backend)
-        => Unique record -> ReaderT backend m ()
+        :: (PersistRecordBackend record m)
+        => Unique record -> m ()
 
     -- | Like 'insert', but returns 'Nothing' when the record
     -- couldn't be inserted because of a uniqueness constraint.
@@ -133,13 +129,13 @@ class (PersistUniqueRead backend, PersistStoreWrite backend) =>
     --
     -- Linus's record was inserted to <#dataset-persist-unique-1 dataset-1>, while SPJ wasn't because SPJ already exists in <#dataset-persist-unique-1 dataset-1>.
     insertUnique
-        :: forall record m. (MonadIO m, PersistRecordBackend record backend)
-        => record -> ReaderT backend m (Maybe (Key record))
+        :: (PersistRecordBackend record m)
+        => record -> m (Maybe (Key record))
     insertUnique datum = do
         conflict <- checkUnique datum
         case conflict of
-            Nothing -> Just `liftM` insert datum
-            Just _ -> return Nothing
+            Nothing -> Just <$> insert datum
+            Just _ -> pure Nothing
 
     -- | Update based on a uniqueness constraint or insert:
     --
@@ -191,12 +187,12 @@ class (PersistUniqueRead backend, PersistStoreWrite backend) =>
     -- that this record has multiple unique keys, and suggests that we look for
     -- 'upsertBy' to select the unique key we want.
     upsert
-        :: forall record m. (MonadIO m, PersistRecordBackend record backend, OnlyOneUniqueKey record)
+        :: (PersistRecordBackend record m, OnlyOneUniqueKey record)
         => record
         -- ^ new record to insert
         -> [Update record]
         -- ^ updates to perform if the record already exists
-        -> ReaderT backend m (Entity record)
+        -> m (Entity record)
         -- ^ the record in the database after the operation
     upsert record updates = do
         uniqueKey <- onlyUnique record
@@ -258,14 +254,14 @@ class (PersistUniqueRead backend, PersistStoreWrite backend) =>
     -- > |3    |X    |999  |
     -- > +-----+-----+-----+
     upsertBy
-        :: forall record m. (MonadIO m, PersistRecordBackend record backend)
+        :: (PersistRecordBackend record m)
         => Unique record
         -- ^ uniqueness constraint to find by
         -> record
         -- ^ new record to insert
         -> [Update record]
         -- ^ updates to perform if the record already exists
-        -> ReaderT backend m (Entity record)
+        -> m (Entity record)
         -- ^ the record in the database after the operation
     upsertBy = defaultUpsertBy
 
@@ -276,13 +272,10 @@ class (PersistUniqueRead backend, PersistStoreWrite backend) =>
     --
     -- @since 2.8.1
     putMany
-        :: forall record m.
-        ( MonadIO m
-        , PersistRecordBackend record backend
-        )
+        :: ( PersistRecordBackend record m)
         => [record]
         -- ^ A list of the records you want to insert or replace.
-        -> ReaderT backend m ()
+        -> m ()
     putMany = defaultPutMany
 
 -- | This class is used to ensure that 'upsert' is only called on records
@@ -348,7 +341,7 @@ class PersistEntity record => AtLeastOneUniqueKey record where
 --
 -- @since 2.10.0
 atLeastOneUniqueDef
-    :: (AtLeastOneUniqueKey record, Monad proxy)
+    :: (AtLeastOneUniqueKey record)
     => proxy record
     -> NonEmpty UniqueDef
 atLeastOneUniqueDef prxy =
@@ -372,17 +365,16 @@ atLeastOneUniqueDef prxy =
 --
 -- First three lines return 'Left' because there're duplicates in given record's uniqueness constraints. While the last line returns a new key as 'Right'.
 insertBy
-    :: forall record backend m.
-    ( MonadIO m
-    , PersistUniqueWrite backend
-    , PersistRecordBackend record backend
+    ::
+    ( PersistUniqueWrite m
+    , PersistRecordBackend record m
     , AtLeastOneUniqueKey record
     )
-    => record -> ReaderT backend m (Either (Entity record) (Key record))
+    => record -> m (Either (Entity record) (Key record))
 insertBy val = do
     res <- getByValue val
     case res of
-        Nothing -> Right `liftM` insert val
+        Nothing -> Right <$> insert val
         Just z -> return $ Left z
 
 -- | Like 'insertEntity', but returns 'Nothing' when the record
@@ -419,12 +411,12 @@ insertBy val = do
 -- > +----+-------+-----+
 
 insertUniqueEntity
-    :: forall record backend m. (MonadIO m
-       ,PersistRecordBackend record backend
-       ,PersistUniqueWrite backend)
-    => record -> ReaderT backend m (Maybe (Entity record))
+    :: ( PersistRecordBackend record m
+       , PersistUniqueWrite m
+       )
+    => record -> m (Maybe (Entity record))
 insertUniqueEntity datum =
-  fmap (\key -> Entity key datum) `liftM` insertUnique datum
+  fmap (\key -> Entity key datum) <$> insertUnique datum
 
 -- | Return the single unique key for a record.
 --
@@ -441,13 +433,11 @@ insertUniqueEntity datum =
 -- @onlyUnique@ doesn't work if there're more than two constraints. It will
 -- fail with a type error instead.
 onlyUnique
-    :: forall record backend m.
-    ( MonadIO m
-    , PersistUniqueWrite backend
-    , PersistRecordBackend record backend
-    , OnlyOneUniqueKey record
-    )
-    => record -> ReaderT backend m (Unique record)
+    :: ( PersistUniqueWrite m
+       , PersistRecordBackend record m
+       , OnlyOneUniqueKey record
+       )
+    => record -> m (Unique record)
 onlyUnique = pure . onlyUniqueP
 
 -- | A modification of 'getBy', which takes the 'PersistEntity' itself instead
@@ -472,13 +462,11 @@ onlyUnique = pure . onlyUniqueP
 -- > |  1 | SPJ  |  40 |
 -- > +----+------+-----+
 getByValue
-    :: forall record m backend.
-    ( MonadIO m
-    , PersistUniqueRead backend
-    , PersistRecordBackend record backend
-    , AtLeastOneUniqueKey record
-    )
-    => record -> ReaderT backend m (Maybe (Entity record))
+    :: ( PersistUniqueRead m
+       , PersistRecordBackend record m
+       , AtLeastOneUniqueKey record
+       )
+    => record -> m (Maybe (Entity record))
 getByValue record = do
     let uniqs = requireUniquesP record
     getByValueUniques (NEL.toList uniqs)
@@ -492,15 +480,12 @@ getByValue record = do
 --
 -- @since 2.10.0
 getByValueUniques
-    :: forall record backend m.
-    ( MonadIO m
-    , PersistUniqueRead backend
-    , PersistRecordBackend record backend
-    )
+    :: ( PersistUniqueRead m
+       , PersistRecordBackend record m
+       )
     => [Unique record]
-    -> ReaderT backend m (Maybe (Entity record))
-getByValueUniques uniqs =
-    checkUniques uniqs
+    -> m (Maybe (Entity record))
+getByValueUniques = checkUniques 
   where
     checkUniques [] = return Nothing
     checkUniques (x:xs) = do
@@ -518,11 +503,11 @@ getByValueUniques uniqs =
 --
 -- @since 1.2.2.0
 replaceUnique
-    :: forall record backend m. ( MonadIO m
-       , Eq (Unique record)
-       , PersistRecordBackend record backend
-       , PersistUniqueWrite backend )
-    => Key record -> record -> ReaderT backend m (Maybe (Unique record))
+    :: ( Eq (Unique record)
+       , PersistRecordBackend record m
+       , PersistUniqueWrite m
+       )
+    => Key record -> record -> m (Maybe (Unique record))
 replaceUnique key datumNew = getJust key >>= replaceOriginal
   where
     uniqueKeysNew = persistUniqueKeys datumNew
@@ -553,17 +538,13 @@ replaceUnique key datumNew = getJust key >>= replaceOriginal
 --
 -- > mSpjConst <- checkUnique $ User "SPJ" 60
 checkUnique
-    :: forall record backend m. ( MonadIO m
-       , PersistRecordBackend record backend
-       , PersistUniqueRead backend)
-    => record -> ReaderT backend m (Maybe (Unique record))
+    :: (PersistRecordBackend record m, PersistUniqueRead m)
+    => record -> m (Maybe (Unique record))
 checkUnique = checkUniqueKeys . persistUniqueKeys
 
 checkUniqueKeys
-    :: forall record backend m. ( MonadIO m
-       , PersistUniqueRead backend
-       , PersistRecordBackend record backend)
-    => [Unique record] -> ReaderT backend m (Maybe (Unique record))
+    :: (PersistUniqueRead m, PersistRecordBackend record m)
+    => [Unique record] -> m (Maybe (Unique record))
 checkUniqueKeys [] = return Nothing
 checkUniqueKeys (x:xs) = do
     y <- getBy x
@@ -595,17 +576,17 @@ checkUniqueKeys (x:xs) = do
 --
 -- @since 2.11.0.0
 checkUniqueUpdateable
-    :: forall record backend m. ( MonadIO m
-       , PersistRecordBackend record backend
-       , PersistUniqueRead backend)
-    => Entity record -> ReaderT backend m (Maybe (Unique record))
+    :: ( PersistRecordBackend record m
+       , PersistUniqueRead m
+       )
+    => Entity record -> m (Maybe (Unique record))
 checkUniqueUpdateable (Entity key record) = checkUniqueKeysUpdateable key (persistUniqueKeys record)
 
 checkUniqueKeysUpdateable
-    :: forall record backend m. ( MonadIO m
-       , PersistUniqueRead backend
-       , PersistRecordBackend record backend)
-    => Key record -> [Unique record] -> ReaderT backend m (Maybe (Unique record))
+    :: ( PersistUniqueRead m
+       , PersistRecordBackend record m
+       )
+    => Key record -> [Unique record] -> m (Maybe (Unique record))
 checkUniqueKeysUpdateable _ [] = return Nothing
 checkUniqueKeysUpdateable key (x:xs) = do
     y <- getBy x
@@ -621,36 +602,34 @@ checkUniqueKeysUpdateable key (x:xs) = do
 -- * If it does not exist, insert using 'insertEntity'.
 -- @since 2.11
 defaultUpsertBy
-    :: ( PersistEntityBackend record ~ BaseBackend backend
+    :: ( PersistRecordBackend record m
        , PersistEntity record
-       , MonadIO m
-       , PersistStoreWrite backend
-       , PersistUniqueRead backend
+       , PersistStoreWrite m
+       , PersistUniqueRead m
        )
     => Unique record   -- ^ uniqueness constraint to find by
     -> record          -- ^ new record to insert
     -> [Update record] -- ^ updates to perform if the record already exists
-    -> ReaderT backend m (Entity record) -- ^ the record in the database after the operation
+    -> m (Entity record) -- ^ the record in the database after the operation
 defaultUpsertBy uniqueKey record updates = do
     mrecord <- getBy uniqueKey
     maybe (insertEntity record) (`updateGetEntity` updates) mrecord
   where
     updateGetEntity (Entity k _) upds =
-        (Entity k) `liftM` (updateGet k upds)
+        Entity k <$> updateGet k upds
 
 -- | The slow but generic 'putMany' implementation for any 'PersistUniqueRead'.
 -- * Lookup corresponding entities (if any) for each record using 'getByValue'
 -- * For pre-existing records, issue a 'replace' for each old key and new record
 -- * For new records, issue a bulk 'insertMany_'
 defaultPutMany
-    :: forall record backend m. ( PersistEntityBackend record ~ BaseBackend backend
-      , PersistEntity record
-      , MonadIO m
-      , PersistStoreWrite backend
-      , PersistUniqueRead backend
-      )
+    :: ( PersistRecordBackend record m
+       , PersistEntity record
+       , PersistStoreWrite m
+       , PersistUniqueRead m
+       )
     => [record]
-    -> ReaderT backend m ()
+    -> m ()
 defaultPutMany []   = return ()
 defaultPutMany rsD@(e:_)  = do
     case persistUniqueKeys e of

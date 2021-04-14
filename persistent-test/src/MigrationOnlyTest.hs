@@ -28,9 +28,12 @@ Referencing
 |]
 
 specsWith
-    :: (MonadIO m, PersistQueryWrite backend, PersistStoreWrite backend, PersistQueryWrite (BaseBackend backend))
+    :: ( MonadUnliftIO m
+       , PersistQueryWrite (SqlTransaction backend m)
+       , PersistStoreWrite (SqlTransaction backend m)
+       , PersistQueryWrite (SqlTransaction backend m), PersistCore (BaseBackend backend), Ord (BackendKey (BaseBackend backend)), Show (BackendKey (BaseBackend backend)), PersistField (BackendKey (BaseBackend backend)))
     => RunDb backend m
-    -> Maybe (ReaderT backend m a)
+    -> Maybe (SqlTransaction backend m a)
     -> Spec
 specsWith runDb mmigrate = describe "MigrationOnly field" $ do
     it "doesn't have the field in the Haskell entity" $ asIO $ runDb $ do
@@ -39,5 +42,5 @@ specsWith runDb mmigrate = describe "MigrationOnly field" $ do
         let tf = TwoField 5 "hello"
         tid <- insert tf
         mtf <- get tid
-        liftIO $ mtf @?= Just tf
+        rerunnableIO $ mtf @?= Just tf
         deleteWhere ([] :: [Filter (TwoFieldGeneric backend)])

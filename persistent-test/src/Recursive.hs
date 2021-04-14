@@ -1,8 +1,9 @@
-{-# LANGUAGE UndecidableInstances #-}
+{-# LANGUAGE UndecidableInstances, ScopedTypeVariables, PartialTypeSignatures #-}
 {-# OPTIONS_GHC -Wno-unused-top-binds #-}
 module Recursive (specsWith, recursiveMigrate, cleanup) where
 
 import Init
+import Database.Persist.Class.PersistStore (PersistBackend)
 
 share [mkPersist sqlSettings { mpsGeneric = True }, mkMigrate "recursiveMigrate"] [persistLowerCase|
 SubType
@@ -14,18 +15,16 @@ MenuObject
 |]
 
 cleanup
-    :: (PersistStoreWrite (BaseBackend backend), PersistQueryWrite backend)
-    => ReaderT backend IO ()
+    :: forall m. (PersistStoreWrite m, PersistQueryWrite m, Show (BackendKey (Backend m)), Ord (BackendKey (Backend m)), PersistCore (BaseBackend (Backend m)), Ord (BackendKey (BaseBackend (Backend m))), Show (BackendKey (BaseBackend (Backend m))), PersistField (BackendKey (BaseBackend (Backend m))))
+    => m ()
 cleanup = do
-  deleteWhere ([] :: [Filter (MenuObjectGeneric backend)])
-  deleteWhere ([] :: [Filter (SubTypeGeneric backend)])
+  deleteWhere ([] :: [Filter (MenuObjectGeneric _)])
+  deleteWhere ([] :: [Filter (SubTypeGeneric _)])
 
 specsWith
     ::
-    ( PersistStoreWrite backend
-    , PersistStoreWrite (BaseBackend backend)
-    , MonadIO m
-    )
+    ( MonadUnliftIO m
+    , PersistStoreWrite (SqlTransaction backend m), PersistCore (BaseBackend backend), PersistField (BackendKey (BaseBackend backend)), Show (BackendKey (BaseBackend backend)), Ord (BackendKey (BaseBackend backend)))
     => RunDb backend m
     -> Spec
 specsWith runDb = describe "recursive definitions" $ do

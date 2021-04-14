@@ -61,7 +61,6 @@ import Control.Monad (forM_)
 import Control.Monad.IO.Unlift (MonadIO (..), MonadUnliftIO, askRunInIO, withRunInIO, withUnliftIO, unliftIO, withRunInIO)
 import Control.Monad.Logger (NoLoggingT, runNoLoggingT, MonadLoggerIO, logWarn, runLoggingT, askLoggerIO)
 import Control.Monad.Reader (MonadReader)
-import Control.Monad.Trans.Resource (MonadResource)
 import Control.Monad.Trans.Reader (ReaderT, runReaderT)
 #if !MIN_VERSION_base(4,12,0)
 import Control.Monad.Trans.Reader (withReaderT)
@@ -795,7 +794,7 @@ data ForeignKeyViolation = ForeignKeyViolation
 --
 -- @since 2.11.1
 checkForeignKeys
-    :: (MonadResource m, MonadReader env m, BackendCompatible SqlBackend env)
+    :: (MonadReader env m, BackendCompatible SqlBackend env)
     => ConduitM () ForeignKeyViolation m ()
 checkForeignKeys = rawQuery query [] .| C.mapM parse
   where

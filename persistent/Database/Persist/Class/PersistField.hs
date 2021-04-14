@@ -37,9 +37,7 @@ import GHC.TypeLits
 
 import Database.Persist.Types.Base
 
-import Data.Time (Day(..), TimeOfDay, UTCTime,
-    parseTimeM)
-import Data.Time (defaultTimeLocale)
+import Data.Time (Day(..), TimeOfDay, UTCTime, parseTimeM, defaultTimeLocale)
 
 #ifdef HIGH_PRECISION_DATE
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
@@ -270,7 +268,7 @@ instance PersistField Bool where
     fromPersistValue (PersistByteString i) = case readInt i of
                                                Just (0,"") -> Right False
                                                Just (1,"") -> Right True
-                                               xs -> Left $ T.pack $ "Failed to parse Haskell type `Bool` from PersistByteString. Original value:" ++ show i ++ ". Parsed by `readInt` as " ++ (show xs) ++ ". Expected '1'."
+                                               xs -> Left $ T.pack $ "Failed to parse Haskell type `Bool` from PersistByteString. Original value:" ++ show i ++ ". Parsed by `readInt` as " ++ show xs ++ ". Expected '1'."
     fromPersistValue x = Left $ fromPersistValueError "Bool" "boolean, integer, or bytestring of '1' or '0'" x
 
 instance PersistField Day where
@@ -384,7 +382,7 @@ instance {-# OVERLAPPABLE #-} PersistField a => PersistField [a] where
         | Just values <- A.decode' (L.fromChunks [bs]) = fromPersistList values
     -- avoid the need for a migration to fill in empty lists.
     -- also useful when Persistent is not the only one filling in the data
-    fromPersistValue (PersistNull) = Right []
+    fromPersistValue PersistNull = Right []
     fromPersistValue x = Left $ fromPersistValueError "List" "list, string, bytestring or null" x
 
 instance PersistField a => PersistField (V.Vector a) where
@@ -462,7 +460,7 @@ instance PersistField Checkmark where
     fromPersistValue (PersistByteString i) = case readInt i of
                                                Just (0,"") -> Left "Failed to parse Haskell type `Checkmark`: found `0`, expected `1` or NULL"
                                                Just (1,"") -> Right Active
-                                               xs -> Left $ T.pack $ "Failed to parse Haskell type `Checkmark` from PersistByteString. Original value:" ++ show i ++ ". Parsed by `readInt` as " ++ (show xs) ++ ". Expected '1'."
+                                               xs -> Left $ T.pack $ "Failed to parse Haskell type `Checkmark` from PersistByteString. Original value:" ++ show i ++ ". Parsed by `readInt` as " ++ show xs ++ ". Expected '1'."
     fromPersistValue (PersistBool False) =
       Left $ T.pack "PersistField Checkmark: found unexpected FALSE value"
     fromPersistValue other =

@@ -43,9 +43,13 @@ DataTypeTable no-json
     utc UTCTime
 |]
 
-cleanDB'
-    ::
-    ( MonadIO m, PersistStoreWrite (BaseBackend backend), PersistQuery backend) => ReaderT backend m ()
+cleanDB' ::
+    ( PersistStoreWrite m
+    , PersistQuery m
+    , PersistCore (BaseBackend (Backend m))
+    , PersistField (BackendKey (BaseBackend (Backend m)))
+    , Show (BackendKey (BaseBackend (Backend m)))
+    , Ord (BackendKey (BaseBackend (Backend m)))) => m ()
 cleanDB' = deleteWhere ([] :: [Filter (DataTypeTableGeneric backend)])
 
 roundFn :: RealFrac a => a -> Integer
@@ -80,18 +84,15 @@ instance Arbitrary DataTypeTable where
 
 specsWith
     :: forall db backend m entity.
-    ( db ~ ReaderT backend m
-    , PersistStoreRead backend
+    ( db ~ SqlTransaction backend m
+    , PersistStoreRead db
     , PersistEntity entity
-    , PersistEntityBackend entity ~ BaseBackend backend
     , Arbitrary entity
-    , PersistStoreWrite backend
-    , PersistStoreWrite (BaseBackend backend)
-    , PersistQueryWrite (BaseBackend backend)
-    , PersistQueryWrite backend
+    , PersistStoreWrite db
+    , PersistQueryWrite db
+    , PersistRecordBackend entity db
     , MonadFail m
-    , MonadIO m
-    )
+    , MonadIO m, PersistCore (BaseBackend backend), PersistField (BackendKey (BaseBackend backend)), Show (BackendKey (BaseBackend backend)), Ord (BackendKey (BaseBackend backend)))
     => (db () -> IO ())
     -- ^ DB Runner
     -> Maybe (db [Text])
@@ -104,16 +105,15 @@ specsWith
     -> Spec
 specsWith runDb mmigration checks apprxChecks doubleFn = describe "data type specs" $
     it "handles all types" $ asIO $ runDb $ do
-
-        _ <- sequence_ mmigration
+        sequence_ mmigration
         -- Ensure reading the data from the database works...
-        _ <- sequence_ mmigration
+        sequence_ mmigration
         cleanDB'
-        rvals <- liftIO $ randomValues 1000
+        rvals <- rerunnableIO $ randomValues 1000
         for_ rvals $ \x -> do
             key <- insert x
             Just y <- get key
-            liftIO $ do
+            rerunnableIO $ do
                 let check :: (Eq a, Show a) => String -> (entity -> a) -> IO ()
                     check s f = (s, f x) @=? (s, f y)
                 -- Check floating-point near equality

@@ -1,4 +1,4 @@
-{-# LANGUAGE TypeApplications, UndecidableInstances #-}
+{-# LANGUAGE TypeApplications, UndecidableInstances, ScopedTypeVariables #-}
 
 module RenameTest where
 
@@ -7,6 +7,8 @@ import qualified Data.Text as T
 import Data.Time (getCurrentTime, Day, UTCTime(..))
 
 import Init
+import Database.Persist.Class.PersistQuery (PersistQueryAcquireRead)
+import Database.Persist.Class.PersistStore (PersistBackend)
 
 -- persistent used to not allow types with an "Id" suffix
 -- this verifies that the issue is fixed
@@ -53,23 +55,24 @@ ForeignIdTable
 |]
 
 cleanDB
-    :: forall backend.
-    ( BaseBackend backend ~ backend
-    , PersistQueryWrite backend
+    :: forall m.
+    ( PersistQueryWrite m
+    , PersistBackend (Backend m)
     )
-    => ReaderT backend IO ()
+    => m ()
 cleanDB = do
-  deleteWhere ([] :: [Filter (IdTableGeneric backend)])
-  deleteWhere ([] :: [Filter (LowerCaseTableGeneric backend)])
-  deleteWhere ([] :: [Filter (RefTableGeneric backend)])
+  deleteWhere ([] :: [Filter (IdTableGeneric (BaseBackend (Backend m)))])
+  deleteWhere ([] :: [Filter (LowerCaseTableGeneric (BaseBackend (Backend m)))])
+  deleteWhere ([] :: [Filter (RefTableGeneric (BaseBackend (Backend m)))])
 
 specsWith
-    ::
-    ( PersistStoreWrite backend, PersistQueryRead backend
+    :: forall backend m.
+    ( PersistStoreWrite (SqlTransaction backend m), PersistQueryRead (SqlTransaction backend m)
     , backend ~ BaseBackend backend
-    , MonadIO m, MonadFail m
+    , MonadUnliftIO m, MonadFail m
     , Eq (BackendKey backend)
-    )
+    , BackendCompatible SqlBackend backend
+    , PersistQueryAcquireRead (SqlTransaction backend m), Show (BackendKey backend), Ord (BackendKey backend))
     => RunDb backend m
     -> Spec
 specsWith runDb = describe "rename specs" $ do
@@ -83,7 +86,7 @@ specsWith runDb = describe "rename specs" $ do
         let rec2 = IdTable "Foo2" Nothing
         let rec1 = IdTable "Foo1" $ Just rec2
         let rec  = IdTable "Foo" $ Just rec1
-        now <- liftIO getCurrentTime
+        now <- rerunnableIO getCurrentTime
         let key = IdTableKey $ utctDay now
         insertKey key rec
         Just rec' <- get key

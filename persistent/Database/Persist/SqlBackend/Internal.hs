@@ -3,23 +3,16 @@
 
 module Database.Persist.SqlBackend.Internal where
 
-import Data.String
-import Data.Map (Map)
 import Data.List.NonEmpty (NonEmpty)
-import Control.Monad.Logger (LogSource, LogLevel, Loc, LogStr)
 import Data.Text (Text)
-import Data.Acquire
 import Database.Persist.Class.PersistStore
-import Conduit
 import Database.Persist.Types.Base
-import Data.Int
-import Data.IORef
-import Control.Monad.Reader
 import Database.Persist.SqlBackend.StatementCache
 import Database.Persist.SqlBackend.Internal.MkSqlBackend
 import Database.Persist.SqlBackend.Internal.Statement
 import Database.Persist.SqlBackend.Internal.InsertSqlResult
 import Database.Persist.SqlBackend.Internal.IsolationLevel
+import Control.Exception (SomeException)
 
 -- | A 'SqlBackend' represents a handle or connection to a database. It
 -- contains functions and values that allow databases to have more
@@ -141,6 +134,9 @@ data SqlBackend = SqlBackend
     , connStatementMiddleware :: Text -> Statement -> IO Statement
     -- ^ Provide facilities for injecting middleware into statements
     -- to allow for instrumenting queries.
+    -- @since 2.13.0
+    , connTransactionRetryIf :: SomeException -> Bool
+    -- ^ TODO this needs some wrangling
     }
 
 -- | A function for creating a value of the 'SqlBackend' type. You should prefer
@@ -158,12 +154,10 @@ mkSqlBackend MkSqlBackendArgs {..} =
         , connUpsertSql = Nothing
         , connInsertManySql = Nothing
         , connStatementMiddleware = const pure
+        , connTransactionRetryIf = const False
         , ..
         }
 
 instance HasPersistBackend SqlBackend where
     type BaseBackend SqlBackend = SqlBackend
     persistBackend = id
-
-instance IsPersistBackend SqlBackend where
-    mkPersistBackend = id

@@ -103,6 +103,9 @@ import qualified Data.Set as Set
 import Database.Persist
 import Database.Persist.Sql (Migration, PersistFieldSql, SqlBackend, migrate, sqlType)
 import Database.Persist.Quasi
+import Database.Persist.Sql.Types (SqlTransaction)
+import Database.Persist.Class.PersistQuery (PersistQueryAcquireRead)
+import Database.Persist.Class.PersistStore (PersistBackend)
 
 -- | This special-cases "type_" and strips out its underscore. When
 -- used for JSON serialization and deserialization, it works around
@@ -444,11 +447,11 @@ mkPersist mps ents' = do
         , [DerivingStrategies], [GeneralizedNewtypeDeriving], [StandaloneDeriving]
         , [UndecidableInstances], [DataKinds], [FlexibleInstances]
         ]
-    persistFieldDecs <- fmap mconcat $ mapM (persistFieldFromEntity mps) ents
-    entityDecs <- fmap mconcat $ mapM (mkEntity entityMap mps) ents
-    jsonDecs <- fmap mconcat $ mapM (mkJSON mps) ents
-    uniqueKeyInstances <- fmap mconcat $ mapM (mkUniqueKeyInstances mps) ents
-    symbolToFieldInstances <- fmap mconcat $ mapM (mkSymbolToFieldInstances mps) ents
+    persistFieldDecs <- mconcat <$> mapM (persistFieldFromEntity mps) ents
+    entityDecs <- mconcat <$> mapM (mkEntity entityMap mps) ents
+    jsonDecs <- mconcat <$> mapM (mkJSON mps) ents
+    uniqueKeyInstances <- mconcat <$> mapM (mkUniqueKeyInstances mps) ents
+    symbolToFieldInstances <- mconcat <$> mapM (mkSymbolToFieldInstances mps) ents
     return $ mconcat
         [ persistFieldDecs
         , entityDecs
@@ -949,7 +952,16 @@ mkKeyTypeDec mps entDef = do
       |]
 
     backendKeyGenericI =
-        [d| instance PersistStore $(pure backendT) =>
+        [d| instance (
+              PersistCore $(pure backendT),
+              PersistField (BackendKey $(pure backendT)),
+              Show (BackendKey $(pure backendT)),
+              Read (BackendKey $(pure backendT)),
+              Eq (BackendKey $(pure backendT)),
+              Ord (BackendKey $(pure backendT)),
+              ToJSON (BackendKey $(pure backendT)),
+              FromJSON (BackendKey $(pure backendT))
+              ) =>
               ToBackendKey $(pure backendT) $(pure recordType) where
                 toBackendKey   = $(return unKeyE)
                 fromBackendKey = $(return keyConE)
@@ -1003,6 +1015,15 @@ backendT = VarT backendName
 
 backendName :: Name
 backendName = mkName "backend"
+
+monadT :: Type
+monadT = VarT monadName
+
+monadName :: Name
+monadName = mkName "m"
+
+monadBackendT :: Type
+monadBackendT = ConT ''Backend `AppT` monadT
 
 keyConName :: EntityDef -> Name
 keyConName entDef = mkName $ resolveConflict $ keyString entDef
@@ -1164,7 +1185,19 @@ mkEntity entityMap mps entDef = do
     lensClauses <- mkLensClauses mps entDef
 
     lenses <- mkLenses mps entDef
-    let instanceConstraint = if mpsGeneric mps then [mkClassP ''PersistStore [backendT]] else []
+    let backendKeyT = ConT ''BackendKey `AppT` backendT
+    let instanceConstraint = if mpsGeneric mps 
+            then 
+                [ mkClassP ''PersistCore [backendT]
+                , mkClassP ''PersistField [backendKeyT]
+                , mkClassP ''Show [backendKeyT]
+                -- , mkClassP ''Read [backendKeyT]
+                , mkClassP ''Eq [backendKeyT]
+                , mkClassP ''Ord [backendKeyT]
+                -- , mkClassP ''ToJSON [backendKeyT]
+                -- , mkClassP ''FromJSON [backendKeyT]
+                ]
+            else []
           
 
     [keyFromRecordM'] <-
@@ -1262,21 +1295,31 @@ mkUniqueKeyInstances mps entDef = do
     typeErrorSingle = mkOnlyUniqueError typeErrorNoneCtx
     typeErrorMultiple = mkOnlyUniqueError typeErrorMultipleCtx
 
-    withPersistStoreWriteCxt =
+    withPersistCoreCtx =
         if mpsGeneric mps
             then do
-                write <- [t|PersistStoreWrite $(pure (VarT $ mkName "backend")) |]
-                pure [write]
+                write <- [t|PersistCore $(pure backendT) |]
+                t <- [t|BackendKey $(pure backendT)|]
+                pure $ write : 
+                    [ mkClassP ''PersistCore [t]
+                    , mkClassP ''PersistField [t]
+                    , mkClassP ''Show [t]
+                    , mkClassP ''Read [t]
+                    , mkClassP ''Eq [t]
+                    , mkClassP ''Ord [t]
+                    , mkClassP ''ToJSON [t]
+                    , mkClassP ''FromJSON [t]
+                    ]
             else do
                 pure []
 
     typeErrorNoneCtx = do
         tyErr <- [t|TypeError (NoUniqueKeysError $(pure genDataType))|]
-        (tyErr :) <$> withPersistStoreWriteCxt
+        (tyErr :) <$> withPersistCoreCtx
 
     typeErrorMultipleCtx = do
         tyErr <- [t|TypeError (MultipleUniqueKeysError $(pure genDataType))|]
-        (tyErr :) <$> withPersistStoreWriteCxt
+        (tyErr :) <$> withPersistCoreCtx
 
     mkOnlyUniqueError :: Q Cxt -> Q [Dec]
     mkOnlyUniqueError mkCtx = do
@@ -1305,7 +1348,7 @@ mkUniqueKeyInstances mps entDef = do
     singleUniqueKey = do
         expr <- [e| head . persistUniqueKeys|]
         let impl = [FunD onlyUniquePName [Clause [] (NormalB expr) []]]
-        cxt <- withPersistStoreWriteCxt
+        cxt <- withPersistCoreCtx
         pure [instanceD cxt onlyOneUniqueKeyClass impl]
 
     atLeastOneUniqueKeyClass = ConT ''AtLeastOneUniqueKey `AppT` genDataType
@@ -1315,7 +1358,7 @@ mkUniqueKeyInstances mps entDef = do
     atLeastOneKey = do
         expr <- [e| NEL.fromList . persistUniqueKeys|]
         let impl = [FunD requireUniquesPName [Clause [] (NormalB expr) []]]
-        cxt <- withPersistStoreWriteCxt
+        cxt <- withPersistCoreCtx
         pure [instanceD cxt atLeastOneUniqueKeyClass impl]
 
     genDataType = genericDataType mps (entityHaskell entDef) backendT
@@ -1534,10 +1577,12 @@ mkDeleteCascade mps defs = do
 
         return $
             instanceD
-            [ mkClassP ''PersistQuery [backendT]
-            , mkEqualP (ConT ''PersistEntityBackend `AppT` entityT) (ConT ''BaseBackend `AppT` backendT)
+            [ mkClassP ''PersistQuery [monadT]
+            , mkClassP ''PersistQueryAcquireRead [monadT]
+            , ConT ''PersistBackend `AppT` monadBackendT
+            , mkEqualP (ConT ''PersistEntityBackend `AppT` entityT) (ConT ''BaseBackend `AppT` monadBackendT)
             ]
-            (ConT ''DeleteCascade `AppT` entityT `AppT` backendT)
+            (ConT ''DeleteCascade `AppT` entityT `AppT` monadT)
             [ FunD 'deleteCascade
                 [normalClause [VarP key] (DoE stmts)]
             ]
@@ -1604,20 +1649,26 @@ sqlTypeFunD st = FunD 'sqlType
                 [ normalClause [WildP] st ]
 
 typeInstanceD :: Name
-              -> Bool -- ^ include PersistStore backend constraint
+              -> Bool -- ^ include PersistCore backend constraint
               -> Type -> [Dec] -> Dec
 typeInstanceD clazz hasBackend typ =
     instanceD ctx (ConT clazz `AppT` typ)
   where
+    backendKeyT = ConT ''BackendKey `AppT` backendT
     ctx
-        | hasBackend = [mkClassP ''PersistStore [backendT]]
+        | hasBackend = 
+            [ mkClassP ''PersistBackend [backendT]
+            , mkClassP ''Read [backendKeyT]
+            , mkClassP ''ToJSON [backendKeyT]
+            , mkClassP ''FromJSON [backendKeyT]
+            ]
         | otherwise = []
 
-persistFieldInstanceD :: Bool -- ^ include PersistStore backend constraint
+persistFieldInstanceD :: Bool -- ^ include PersistCore backend constraint
                       -> Type -> [Dec] -> Dec
 persistFieldInstanceD = typeInstanceD ''PersistField
 
-persistFieldSqlInstanceD :: Bool -- ^ include PersistStore backend constraint
+persistFieldSqlInstanceD :: Bool -- ^ include PersistCore backend constraint
                          -> Type -> [Dec] -> Dec
 persistFieldSqlInstanceD = typeInstanceD ''PersistFieldSql
 
@@ -1877,9 +1928,9 @@ mkJSON mps def = do
         Just entityJSON -> do
             entityJSONIs <- if mpsGeneric mps
               then [d|
-                instance PersistStore $(pure backendT) => ToJSON (Entity $(pure typ)) where
+                instance PersistBackend $(pure backendT) => ToJSON (Entity $(pure typ)) where
                     toJSON = $(varE (entityToJSON entityJSON))
-                instance PersistStore $(pure backendT) => FromJSON (Entity $(pure typ)) where
+                instance PersistBackend $(pure backendT) => FromJSON (Entity $(pure typ)) where
                     parseJSON = $(varE (entityFromJSON entityJSON))
                 |]
               else [d|
