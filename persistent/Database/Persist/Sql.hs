@@ -29,6 +29,9 @@ module Database.Persist.Sql
       -- * Internal
     , IsolationLevel(..)
     , decorateSQLWithLimitOffset
+    , connBegin
+    , connRollback
+    , connCommit
     ) where
 
 import Control.Monad.IO.Class
