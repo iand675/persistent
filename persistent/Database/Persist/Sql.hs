@@ -29,9 +29,6 @@ module Database.Persist.Sql
       -- * Internal
     , IsolationLevel(..)
     , decorateSQLWithLimitOffset
-    , connBegin
-    , connRollback
-    , connCommit
     ) where
 
 import Control.Monad.IO.Class
@@ -45,8 +42,6 @@ import Database.Persist.Sql.Internal
 import Database.Persist.Sql.Migration
 import Database.Persist.Sql.Raw
 import Database.Persist.Sql.Run hiding (rawAcquireSqlConn, rawRunSqlPool)
-import Database.Persist.Sql.Types
-import Database.Persist.Sql.Types.Internal (IsolationLevel(..), SqlBackend(..))
 
 import Database.Persist.Sql.Orphan.PersistQuery
 import Database.Persist.Sql.Orphan.PersistStore
