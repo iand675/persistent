@@ -11,6 +11,14 @@ module Database.Persist.SqlBackend
     -- $utilities
 
     -- ** SqlBackend Getters
+    , getConnBegin
+    , IsolationLevel
+    , readUncommitted
+    , readCommitted
+    , repeatableRead
+    , serializable
+    , getConnCommit
+    , getConnRollback
     , getEscapedFieldName
     , getEscapedRawName
     , getEscapeRawNameFunction
@@ -22,6 +30,7 @@ module Database.Persist.SqlBackend
     , setConnInsertManySql
     , setConnUpsertSql
     , setConnPutManySql
+    , setConnStatementMiddleware
     ) where
 
 import Control.Monad.Reader
@@ -35,6 +44,7 @@ import Database.Persist.Types.Base
 import Database.Persist.SqlBackend.Internal.InsertSqlResult
 import Database.Persist.SqlBackend.Internal.Statement
 import Data.List.NonEmpty (NonEmpty)
+import Database.Persist.Sql.Types.Internal (IsolationLevel(..))
 
 -- $utilities
 --
@@ -43,6 +53,93 @@ import Data.List.NonEmpty (NonEmpty)
 -- function. However, you can also use them in a 'ReaderT' context, and you can
 -- even use them with any @backend@ type tht has a @'BackendCompatible'
 -- 'SqlBackend' backend@ instance.
+
+-- | This function can be used directly with a 'SqlBackend' to begin a transaction
+--
+-- @since 2.13.0.0
+getConnBegin
+    :: (BackendCompatible SqlBackend backend, MonadIO m, MonadReader backend m)
+    => (Text -> IO Statement) -> Maybe IsolationLevel -> m ()
+getConnBegin prep isolationLevel = do
+    func <- asks (SqlBackend.connBegin . projectBackend)
+    liftIO $ func prep isolationLevel
+
+-- | This isolation level guarantees that any data read is committed at the moment it is read. 
+-- Thus it does not allows dirty read. The transaction holds a read or write lock on the 
+-- current row, and thus prevent other transactions from reading, updating or deleting it.
+--
+-- +-------------+----------------------+---------------+
+-- | Dirty Reads | Non-Repeatable Reads | Phantom Reads |
+-- +=============+======================+===============+
+-- | No          | Yes                  | Yes           |
+-- +-------------+----------------------+---------------+
+--
+-- @since 2.13.0.0
+readCommitted :: IsolationLevel
+readCommitted = ReadCommitted
+
+-- | Read Uncommitted is the lowest isolation level. In this level, one transaction 
+-- may read not yet committed changes made by other transaction, thereby allowing dirty reads. 
+-- In this level, transactions are not isolated from each other.
+--
+-- +-------------+----------------------+---------------+
+-- | Dirty Reads | Non-Repeatable Reads | Phantom Reads |
+-- +=============+======================+===============+
+-- | Yes         | Yes                  | Yes           |
+-- +-------------+----------------------+---------------+
+--
+-- @since 2.13.0.0
+readUncommitted :: IsolationLevel
+readUncommitted = ReadUncommitted
+
+-- |  This is the most restrictive isolation level. The transaction holds read locks 
+-- on all rows it references and writes locks on all rows it inserts, updates, or deletes. 
+-- Since other transaction cannot read, update or delete these rows, 
+-- consequently it avoids non-repeatable read.
+--
+-- +-------------+----------------------+---------------+
+-- | Dirty Reads | Non-Repeatable Reads | Phantom Reads |
+-- +=============+======================+===============+
+-- | No          | No                   | Yes           |
+-- +-------------+----------------------+---------------+
+--
+-- @since 2.13.0.0
+repeatableRead :: IsolationLevel
+repeatableRead = RepeatableRead
+
+-- | This is the Highest isolation level. A serializable execution is guaranteed to be serializable. 
+-- Serializable execution is defined to be an execution of operations in which concurrently executing 
+-- transactions appears to be serially executing.
+--
+-- +-------------+----------------------+---------------+
+-- | Dirty Reads | Non-Repeatable Reads | Phantom Reads |
+-- +=============+======================+===============+
+-- | No          | No                   | No            |
+-- +-------------+----------------------+---------------+
+--
+-- @since 2.13.0.0
+serializable :: IsolationLevel
+serializable = Serializable
+
+-- | This function can be used directly with a 'SqlBackend' to roll back a transaction
+--
+-- @since 2.13.0.0
+getConnRollback
+    :: (BackendCompatible SqlBackend backend, MonadIO m, MonadReader backend m)
+    => (Text -> IO Statement) -> m ()
+getConnRollback prep = do
+    func <- asks (SqlBackend.connRollback . projectBackend)
+    liftIO $ func prep
+
+-- | This function can be used directly with a 'SqlBackend' to commit a transaction
+--
+-- @since 2.13.0.0
+getConnCommit
+    :: (BackendCompatible SqlBackend backend, MonadIO m, MonadReader backend m)
+    => (Text -> IO Statement) -> m ()
+getConnCommit prep = do
+    func <- asks (SqlBackend.connCommit . projectBackend)
+    liftIO $ func prep
 
 -- | This function can be used directly with a 'SqlBackend' to escape
 -- a 'FieldNameDB'.
