@@ -141,6 +141,9 @@ data SqlBackend = SqlBackend
     , connStatementMiddleware :: Text -> Statement -> IO Statement
     -- ^ Provide facilities for injecting middleware into statements
     -- to allow for instrumenting queries.
+    , connUnwrappedConn :: Maybe SqlBackend
+    -- ^ This is needed for middleware that needs to be replaced as part of
+    -- control flow.
     }
 
 -- | A function for creating a value of the 'SqlBackend' type. You should prefer
@@ -158,6 +161,7 @@ mkSqlBackend MkSqlBackendArgs {..} =
         , connUpsertSql = Nothing
         , connInsertManySql = Nothing
         , connStatementMiddleware = const pure
+        , connUnwrappedConn = Nothing
         , ..
         }
 
