@@ -34,6 +34,7 @@ library
     , containers            >=0.5
     , deepseq
     , fast-logger           >=2.4
+    , ghc-prim
     , http-api-data         >=0.3
     , lift-type             >=0.1.0.0  && <0.2.0.0
     , megaparsec
@@ -69,6 +70,8 @@ library
     Database.Persist.Class.PersistConfig
     Database.Persist.Class.PersistEntity
     Database.Persist.Class.PersistField
+    Database.Persist.DirectDecode
+    Database.Persist.DirectEncode
     Database.Persist.Class.PersistQuery
     Database.Persist.Class.PersistStore
     Database.Persist.Class.PersistUnique
@@ -87,6 +90,8 @@ library
     Database.Persist.Quasi.PersistSettings
     Database.Persist.Quasi.PersistSettings.Internal
     Database.Persist.Sql
+    Database.Persist.Sql.DirectRaw
+    Database.Persist.Sql.Experimental
     Database.Persist.Sql.Migration
     Database.Persist.Sql.Types.Internal
     Database.Persist.Sql.Util

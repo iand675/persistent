@@ -1,13 +1,18 @@
+{-# LANGUAGE ExistentialQuantification #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE RecordWildCards #-}
 
 module Database.Persist.SqlBackend.Internal where
 
 import Data.List.NonEmpty (NonEmpty)
+import Data.Proxy (Proxy)
 import Data.Text (Text)
+import Data.Typeable (Typeable)
 import Data.Vault.Strict (Vault)
 import qualified Data.Vault.Strict as Vault
 import Database.Persist.Class.PersistStore
+import Database.Persist.DirectDecode (RowDecoder (..))
 import Database.Persist.Names
 import Database.Persist.SqlBackend.Internal.InsertSqlResult
 import Database.Persist.SqlBackend.Internal.IsolationLevel
@@ -140,7 +145,29 @@ data SqlBackend = SqlBackend
     , connHooks :: SqlBackendHooks
     -- ^ Instrumentation hooks that may be used to track the
     -- behaviour of a backend.
+    , connDirectQueryCap :: Maybe DirectQueryCap
+    -- ^ When set, the backend supports direct-decode queries through
+    -- 'SqlBackend' via 'DirectEntity'.  The capability existentially
+    -- hides the backend's @env@ type while retaining 'Typeable' so
+    -- that 'DirectEntity' instances can recover it via @eqTypeRep@.
+    --
+    -- 'Nothing' means the backend does not support the direct path
+    -- through 'SqlBackend' (the 'PersistValue' path is used instead).
     }
+
+-- | A direct-query capability that existentially hides the backend's
+-- row environment type.
+--
+-- The backend constructs this at connection time, closing over its
+-- concrete @env@ (e.g. @PgRowEnv@).  Call-site code uses
+-- 'DirectEntity' to recover a 'RowDecoder' for the hidden @env@ via
+-- 'Typeable' and @eqTypeRep@.
+data DirectQueryCap where
+    MkDirectQueryCap
+        :: forall env. Typeable env
+        => !(Proxy env)
+        -> (forall a. RowDecoder env a -> Text -> [PersistValue] -> IO [a])
+        -> DirectQueryCap
 
 newtype SqlBackendHooks = SqlBackendHooks
     { hookGetStatement :: SqlBackend -> Text -> Statement -> IO Statement
@@ -168,6 +195,7 @@ mkSqlBackend MkSqlBackendArgs{..} =
         , connInsertManySql = Nothing
         , connVault = Vault.empty
         , connHooks = emptySqlBackendHooks
+        , connDirectQueryCap = Nothing
         , connStmtMap = mkStatementCache $ mkSimpleStatementCache connStmtMap
         , ..
         }
