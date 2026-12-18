@@ -7,12 +7,25 @@ packages:
   - ./persistent-mongoDB
   - ./persistent-mysql
   - ./persistent-postgresql
+  - ./persistent-postgresql-ng
   - ./persistent-redis
   - ./persistent-qq
+  # - ./esqueleto  # not in this working copy
 
 extra-deps:
   # - attoparsec-aeson-2.1.0.0
   - postgresql-libpq-0.11.0.0
   - postgresql-libpq-configure-0.11
+  - postgresql-libpq-pkgconfig-0.11
   - postgresql-simple-0.7.0.0
+  - postgresql-simple-interval-1.0.1.2
+
+allow-newer: true
+allow-newer-deps:
+  - postgresql-simple-interval
   - hashable-1.4.3.0
+
+flags:
+  postgresql-libpq:
+    use-pkg-config: true
+

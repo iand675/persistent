@@ -5,6 +5,7 @@ packages:
     persistent-mongoDB
     persistent-mysql
     persistent-postgresql
+    persistent-postgresql-ng
     persistent-redis
     persistent-qq
 

@@ -79,7 +79,17 @@ whereStmtForKey conn k =
     entDef = entityDef $ dummyFromKey k
 
 whereStmtForKeys :: (PersistEntity record) => SqlBackend -> [Key record] -> Text
-whereStmtForKeys conn ks = T.intercalate " OR " $ whereStmtForKey conn `fmap` ks
+whereStmtForKeys conn ks =
+    case Foldable.toList (dbIdColumns conn entDef) of
+        -- Single-column key: use IN (?,?,?) which backends can optimize
+        -- (e.g. PostgreSQL rewrites to = ANY($1) with a single array param)
+        [idCol] ->
+            idCol <> " IN (" <> T.intercalate "," (map (const "?") ks) <> ")"
+        -- Composite key: fall back to OR-based approach
+        _ ->
+            T.intercalate " OR " $ whereStmtForKey conn `fmap` ks
+  where
+    entDef = entityDef $ dummyFromKey (head ks)
 
 -- | get the SQL string for the table that a PersistEntity represents
 -- Useful for raw SQL queries
@@ -214,6 +224,9 @@ instance PersistStoreWrite SqlBackend where
             ISRSingle sql -> do
                 withRawQuery sql vals $ do
                     pure ()
+            ISRSingleCustom sql params -> do
+                withRawQuery sql params $ do
+                    pure ()
             ISRInsertGet sql1 _sql2 -> do
                 rawExecute sql1 vals
             ISRManyKeys sql _fs -> do
@@ -288,6 +301,26 @@ instance PersistStoreWrite SqlBackend where
                                 case keyFromValues keyvals of
                                     Right k -> return k
                                     Left e -> error $ "ISRManyKeys: unexpected keyvals result: " `mappend` unpack e
+                ISRSingleCustom sql params -> withRawQuery sql params $ do
+                    x <- CL.head
+                    case x of
+                        Just [PersistInt64 i] -> case keyFromValues [PersistInt64 i] of
+                            Left err ->
+                                error $
+                                    "SQL insert: keyFromValues: PersistInt64 "
+                                        `mappend` show i
+                                        `mappend` " "
+                                        `mappend` unpack err
+                            Right k -> return k
+                        Nothing -> error $ "SQL insert did not return a result giving the generated ID"
+                        Just vals' -> case keyFromValues vals' of
+                            Left e ->
+                                error $
+                                    "Invalid result from a SQL insert, got: "
+                                        ++ show vals'
+                                        ++ ". Error was: "
+                                        ++ unpack e
+                            Right k -> return k
 
         return key
       where
@@ -306,7 +339,8 @@ instance PersistStoreWrite SqlBackend where
             Just insertManyFn ->
                 case insertManyFn ent valss of
                     ISRSingle sql -> rawSql sql (concat valss)
-                    _ -> error "ISRSingle is expected from the connInsertManySql function"
+                    ISRSingleCustom sql params -> rawSql sql params
+                    _ -> error "ISRSingle or ISRSingleCustom is expected from the connInsertManySql function"
               where
                 ent = entityDef vals
                 valss = map mkInsertValues vals
